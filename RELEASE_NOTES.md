@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added printable reference-grid PDFs for A4, A3 and A2 paper with configurable
+  margins and whole 5, 10 or 20 mm squares.
 - Added an image eyedropper to add or replace ignored colors.
 - Fixed slow image panning on large photos and allowed dragging from the
   surrounding image area in Pan mode.

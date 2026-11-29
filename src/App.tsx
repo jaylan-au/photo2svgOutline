@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { CanvasEditor } from './CanvasEditor';
 import { SvgPreview } from './SvgPreview';
+import { PrintGrid } from './PrintGrid';
 import { detectGrid } from './grid';
 import { createSvg, type SvgOptions } from './svg';
 import type { Raster, TraceOptions } from './trace';
@@ -194,6 +195,7 @@ export function App() {
     <main>
       <div class="page-heading"><div><div class="eyebrow">YOUR WORKSPACE <span>/</span> IMAGE TO OUTLINE</div><h1>Make a little more <em>precise.</em></h1>
         <p>Turn photos into editable, scaled SVG outlines.</p></div><div class="heading-mark">✳</div></div>
+      <PrintGrid />
       {notice && <div class="notice" role="status">{notice}<button onClick={() => setNotice('')} aria-label="Dismiss message">×</button></div>}
       {!active ? <div class="empty" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); if (e.dataTransfer) void addFiles(e.dataTransfer.files); }}>
         <div class="empty-icon">⌁</div><h2>Start with an image</h2><p>Drop photos here or browse your files.<br />Each image gets its own workspace.</p>

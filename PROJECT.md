@@ -20,6 +20,17 @@ Open the address printed by Vite. Add one or more images, enter the known
 real-world width of the **entire photo** or configure a grid, adjust detection,
 then export each image's SVG individually.
 
+### Printing a reference grid
+
+Open **Print a reference grid**, choose A4, A3 or A2 paper and 5, 10 or
+20 mm square spacing, and download the PDF. The default minimum margin is
+10 mm on each edge and can be changed. The centered grid contains only whole
+squares, so the actual margins may be larger. Print at actual size (100%),
+not fit-to-page, then measure the printed squares before using them for scale.
+Printer hardware and settings can alter or clip the output. To join copies,
+trim at the outer grid lines and align the lines along the joins; use the same
+paper, spacing and print settings for each copy.
+
 `npm run test:samples` checks the locally supplied `test-samples/IMG_5773.JPG`
 and `IMG_5772.JPG` when present. The sample folder is intentionally ignored by
 Git; missing photos are reported as skipped. The tests check grid-line

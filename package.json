@@ -11,6 +11,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "jspdf": "^4.2.1",
     "preact": "^10.27.0"
   },
   "devDependencies": {
