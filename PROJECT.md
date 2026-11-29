@@ -25,7 +25,7 @@ then export each image's SVG individually.
 Open **Print a reference grid**, choose A4, A3 or A2 paper and 5, 10 or
 20 mm square spacing, and download the PDF. The default minimum margin is
 10 mm on each edge and can be changed. The centered grid contains only whole
-squares, so the actual margins may be larger. Print at actual size (100%),
+squares with 0.4 mm lines, so the actual margins may be larger. Print at actual size (100%),
 not fit-to-page, then measure the printed squares before using them for scale.
 Printer hardware and settings can alter or clip the output. To join copies,
 trim at the outer grid lines and align the lines along the joins; use the same

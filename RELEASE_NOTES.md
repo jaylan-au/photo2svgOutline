@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Increased printed grid line thickness to 0.4 mm.
 - Refined automatic grid fits against full-resolution line centers.
 - Added an optional sampled grid-line color hint for detection and grid removal.
 - Added printable reference-grid PDFs for A4, A3 and A2 paper with configurable

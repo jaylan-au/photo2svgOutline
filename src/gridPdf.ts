@@ -27,7 +27,7 @@ export async function createGridPdf(paper: GridPaper, spacing: GridSpacing, marg
   const { jsPDF } = await import('jspdf');
   const pdf = new jsPDF({ unit: 'mm', format: [layout.width, layout.height], orientation: 'portrait', precision: 5 });
   pdf.setDrawColor(0);
-  pdf.setLineWidth(.2);
+  pdf.setLineWidth(.4);
   // Clip outer strokes to the grid boundary so the requested margins remain
   // clear while the line centers stay exactly one square apart at the seams.
   pdf.saveGraphicsState();

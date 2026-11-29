@@ -24,6 +24,8 @@ describe('printable grid PDF', () => {
 
     const stream = pdf.match(/stream\n([\s\S]*?)\nendstream/)?.[1];
     expect(stream).toBeDefined();
+    const widths = [...stream!.matchAll(/(?:^|\n)([\d.]+) w(?=\n)/g)];
+    expect(Number(widths[widths.length - 1][1]) * mmPerPoint).toBeCloseTo(.4, 4);
     const clip = stream!.match(/([\d.]+) ([\d.]+) ([\d.]+) (-[\d.]+) re\nW\nn/);
     expect(clip).not.toBeNull();
     expect(Number(clip![1]) * mmPerPoint).toBeCloseTo(layout.left, 4);
