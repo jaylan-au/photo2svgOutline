@@ -75,6 +75,20 @@ describe('tracing', () => {
     expect(() => traceImage(image, { sensitivity: 55, minArea: 25, cleanup: 0, lassos: [],
       grid: { quad: options.quad, columns: 4, rows: 4 } })).toThrow(/distinguish the grid/);
   });
+  it('can retain a broad object matching the hinted grid color', () => {
+    const grid = { quad: [{ x: 20, y: 20 }, { x: 140, y: 20 }, { x: 140, y: 120 }, { x: 20, y: 120 }] as Quad,
+      columns: 6, rows: 5, colorHint: '#dc0000' };
+    const image = raster(160, 140, () => 255);
+    for (let y = 20; y <= 120; y++) for (let x = 20; x <= 140; x++) {
+      if ((x - 20) % 20 !== 0 && (y - 20) % 20 !== 0 && !(x >= 48 && x < 112 && y >= 42 && y < 102)) continue;
+      const i = (y * 160 + x) * 4;
+      image.data[i] = 220; image.data[i + 1] = 0; image.data[i + 2] = 0;
+    }
+    const rings = traceImage(image, { sensitivity: 55, minArea: 25, cleanup: 0, lassos: [], grid });
+    expect(rings).toHaveLength(1);
+    expect(insidePolygon({ x: 70, y: 70 }, rings[0])).toBe(true);
+    expect(insidePolygon({ x: 30, y: 30 }, rings[0])).toBe(false);
+  });
   it('does not restore a thick grid merely because it lies inside a lasso', () => {
     const grid = { quad: [{ x: 20, y: 20 }, { x: 180, y: 20 }, { x: 180, y: 180 }, { x: 20, y: 180 }] as Quad, columns: 4, rows: 4 };
     const image = raster(200, 200, (x, y) => x >= 20 && x <= 180 && y >= 20 && y <= 180 &&
@@ -105,6 +119,26 @@ describe('tracing', () => {
 });
 
 describe('calibration', () => {
+  it('uses a grid color as a structural hint even when luminance is nearly identical', () => {
+    const image = raster(200, 200, () => 66);
+    for (let y = 20; y <= 180; y++) for (let x = 20; x <= 180; x++) {
+      if ((x - 20) % 40 !== 0 && (y - 20) % 40 !== 0) continue;
+      const i = (y * 200 + x) * 4;
+      image.data[i] = 220; image.data[i + 1] = 0; image.data[i + 2] = 0;
+    }
+    expect(detectGrid(image)).toBeNull();
+    const grid = detectGrid(image, '#dc0000');
+    expect(grid?.columns).toBe(4);
+    expect(grid?.rows).toBe(4);
+  });
+  it('does not classify a solid area as a grid just because its color matches the hint', () => {
+    const image = raster(200, 200, () => 66);
+    for (let y = 40; y < 160; y++) for (let x = 40; x < 160; x++) {
+      const i = (y * 200 + x) * 4;
+      image.data[i] = 220; image.data[i + 1] = 0; image.data[i + 2] = 0;
+    }
+    expect(detectGrid(image, '#dc0000')).toBeNull();
+  });
   it('maps pointer coordinates through a zoomed and panned image view', () => {
     const bounds = { left: -40, top: 30, width: 400, height: 200 };
     expect(imagePointFromClient({ x: 60, y: 80 }, bounds, { x: 200, y: 100 })).toEqual({ x: 50, y: 25 });

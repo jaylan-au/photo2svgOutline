@@ -19,6 +19,11 @@ export function isSlowDetection(duration: number): boolean {
   return duration >= 500;
 }
 
+export function parseImageColor(color: string): { r: number; g: number; b: number } {
+  if (!/^#[0-9a-f]{6}$/i.test(color)) throw new Error('Colors must be six-digit hexadecimal colors.');
+  return { r: parseInt(color.slice(1, 3), 16), g: parseInt(color.slice(3, 5), 16), b: parseInt(color.slice(5, 7), 16) };
+}
+
 export function sampleImageColor(raster: Raster, point: Point): string | null {
   const x = Math.min(raster.width - 1, Math.max(0, Math.floor(point.x)));
   const y = Math.min(raster.height - 1, Math.max(0, Math.floor(point.y)));

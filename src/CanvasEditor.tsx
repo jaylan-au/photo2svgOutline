@@ -7,6 +7,7 @@ interface Props {
   columns: number; rows: number; lassos: Point[][];
   onQuad: (quad: Quad) => void; onLasso: (points: Point[]) => void;
   onPickColor: (point: Point) => void; onCancelColor: () => void;
+  pickPurpose?: 'grid' | 'ignored';
 }
 
 export function CanvasEditor(props: Props) {
@@ -148,6 +149,6 @@ export function CanvasEditor(props: Props) {
         const delta = movement[e.key];
         if (delta) { e.preventDefault(); setView(current => ({ ...current, x: current.x + delta[0], y: current.y + delta[1] })); }
       }}
-      tabIndex={0} aria-label={props.mode === 'pick' ? 'Image editor: click a color to ignore, or press Escape to cancel' : 'Image editor: draw a lasso, drag grid corners, or use arrow keys to pan'} /></div>
+      tabIndex={0} aria-label={props.mode === 'pick' ? props.pickPurpose === 'grid' ? 'Image editor: click a grid line color, or press Escape to cancel' : 'Image editor: click a color to ignore, or press Escape to cancel' : 'Image editor: draw a lasso, drag grid corners, or use arrow keys to pan'} /></div>
   </>;
 }

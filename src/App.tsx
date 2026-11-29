@@ -14,6 +14,7 @@ interface Document {
   id: string; name: string; url: string; raster: Raster; rotation: number;
   detection: DetectionSettings; appliedDetection: DetectionSettings; slowDetection: boolean;
   lassos: Point[][]; gridConfirmed: boolean; flatObject: boolean; ignoreBorderMarks: boolean;
+  gridColor: string | null;
   options: SvgOptions;
 }
 
@@ -33,7 +34,7 @@ async function loadDocument(file: File): Promise<Document> {
     const detection: DetectionSettings = { sensitivity: 55, minArea: 25, cleanup: 0, ignoredColors: [], colorTolerance: 30, fillHoleArea: 0 };
     return {
       id: crypto.randomUUID(), name: file.name, url: URL.createObjectURL(file), raster: { width, height, data }, rotation: 0,
-      detection, appliedDetection: detection, slowDetection: false, lassos: [], gridConfirmed: false, flatObject: false, ignoreBorderMarks: true,
+      detection, appliedDetection: detection, slowDetection: false, lassos: [], gridConfirmed: false, flatObject: false, ignoreBorderMarks: true, gridColor: null,
       options: { width, height, imageWidthMm: 0, grid: false, quad, columns: 10, rows: 10, spacing: 10,
         tolerance: 1.5, smooth: false, tension: .5, stroke: '#172c35', strokeWidth: .25,
         dash: 'solid', fill: 'none', hatchColor: '#172c35' },
@@ -59,7 +60,7 @@ export function App() {
   const [documents, setDocuments] = useState<Document[]>([]);
   const [activeId, setActiveId] = useState('');
   const [mode, setMode] = useState<'lasso' | 'grid' | 'pan'>('lasso');
-  const [picker, setPicker] = useState<{ documentId: string; index: number | null } | null>(null);
+  const [picker, setPicker] = useState<({ documentId: string } & ({ kind: 'ignored'; index: number | null } | { kind: 'grid' })) | null>(null);
   const [pickerMessage, setPickerMessage] = useState('');
   const [notice, setNotice] = useState('');
   const [publishing, setPublishing] = useState(false);
@@ -71,7 +72,7 @@ export function App() {
   };
   const startPicking = (index: number | null) => {
     if (!active) return;
-    setPicker({ documentId: active.id, index });
+    setPicker({ documentId: active.id, kind: 'ignored', index });
     setPickerMessage('');
   };
   const pickColor = (point: Point) => {
@@ -81,9 +82,12 @@ export function App() {
       setPickerMessage('That pixel is too transparent. Choose a pixel with at least 50% opacity.');
       return;
     }
-    const ignoredColors = picker.index === null ? [...active.detection.ignoredColors, color]
-      : active.detection.ignoredColors.map((item, index) => index === picker.index ? color : item);
-    changeDetection({ ignoredColors });
+    if (picker.kind === 'grid') update({ gridColor: color });
+    else {
+      const ignoredColors = picker.index === null ? [...active.detection.ignoredColors, color]
+        : active.detection.ignoredColors.map((item, index) => index === picker.index ? color : item);
+      changeDetection({ ignoredColors });
+    }
     setPicker(null);
     setPickerMessage('');
   };
@@ -95,11 +99,12 @@ export function App() {
   };
   const request = useMemo(() => {
     if (!active || (active.options.grid && !active.gridConfirmed)) return null;
-    const grid = active.options.grid ? { quad: active.options.quad, columns: active.options.columns, rows: active.options.rows } : undefined;
+    const grid = active.options.grid ? { quad: active.options.quad, columns: active.options.columns, rows: active.options.rows,
+      colorHint: active.gridColor ?? undefined } : undefined;
     const options: TraceOptions = { ...active.appliedDetection, lassos: active.lassos, grid, ignoreBorderMarks: active.ignoreBorderMarks };
     return { id: active.id, raster: active.raster, options };
   }, [active?.id, active?.raster, active?.appliedDetection, active?.lassos, active?.options.grid, active?.gridConfirmed,
-    active?.options.quad, active?.options.columns, active?.options.rows, active?.ignoreBorderMarks]);
+    active?.options.quad, active?.options.columns, active?.options.rows, active?.ignoreBorderMarks, active?.gridColor]);
   const [traceState, setTraceState] = useState<{ request: typeof request; rings: Point[][]; error: string } | null>(null);
   useEffect(() => {
     if (!request) return;
@@ -170,7 +175,7 @@ export function App() {
   const autoGrid = () => {
     if (!active) return;
     setPicker(null);
-    const found = detectGrid(active.raster);
+    const found = detectGrid(active.raster, active.gridColor ?? undefined);
     if (!found) {
       setNotice('No reliable straight grid found. Drag the four corners to match the grid and enter its dimensions.');
       updateOptions({ grid: true }); setMode('grid'); return;
@@ -215,8 +220,8 @@ export function App() {
           <div class="image-controls"><button class="button outline" onClick={() => rotate('left')}>↶ Rotate left</button><button class="button outline" onClick={() => rotate('right')}>↷ Rotate right</button></div>
           <CanvasEditor key={active.id} raster={active.raster} mode={pickingColor ? 'pick' : mode} grid={o!.grid} quad={o!.quad} columns={o!.columns} rows={o!.rows} lassos={active.lassos}
             onQuad={quad => updateOptions({ quad })} onLasso={points => update({ lassos: [...active.lassos, points] })}
-            onPickColor={pickColor} onCancelColor={() => setPicker(null)} />
-          <div class="canvas-help"><span class="help-icon">✳</span><span role={pickingColor ? 'status' : undefined}>{pickingColor ? pickerMessage || 'Click a color on the image to ignore it, or press Escape to cancel.' : mode === 'lasso' ? 'Draw around each object to focus the trace. Leave empty to use the whole image. Select Pan to move the view.' : mode === 'grid' ? 'Drag the numbered corners to align the virtual grid with your photo. Select Pan to move the view.' : 'Drag anywhere in the image area to pan, or focus the image and use the arrow keys.'}</span>
+            onPickColor={pickColor} onCancelColor={() => setPicker(null)} pickPurpose={picker?.kind} />
+          <div class="canvas-help"><span class="help-icon">✳</span><span role={pickingColor ? 'status' : undefined}>{pickingColor ? pickerMessage || (picker?.kind === 'grid' ? 'Click a grid line to choose its color, or press Escape to cancel.' : 'Click a color on the image to ignore it, or press Escape to cancel.') : mode === 'lasso' ? 'Draw around each object to focus the trace. Leave empty to use the whole image. Select Pan to move the view.' : mode === 'grid' ? 'Drag the numbered corners to align the virtual grid with your photo. Select Pan to move the view.' : 'Drag anywhere in the image area to pan, or focus the image and use the arrow keys.'}</span>
             {pickingColor && <button class="text-button" onClick={() => setPicker(null)}>Cancel color selection</button>}
             {active.lassos.length > 0 && <button class="text-button" onClick={() => update({ lassos: [] })}>Clear lassos ({active.lassos.length})</button>}</div>
           <div class="preview-header"><div><span class="section-kicker">03 / OUTPUT</span><h2>Outline preview</h2></div><div class="output-actions">
@@ -252,6 +257,10 @@ export function App() {
             <label class="check"><input type="checkbox" checked={o!.grid} onChange={e => updateOptions({ grid: e.currentTarget.checked })} /> Image contains a grid</label>
             {!o!.grid ? <><NumberField label="Known full image width" value={o!.imageWidthMm} unit="mm" min={0.01} step={1} onChange={imageWidthMm => updateOptions({ imageWidthMm })} />
               <small>Enter the real-world width represented by the entire image. No perspective correction is applied.</small></> : <>
+              <button class="button outline wide" onClick={() => { setPickerMessage(''); setPicker({ documentId: active.id, kind: 'grid' }); }}>Pick grid line color from image</button>
+              {active.gridColor && <div class="grid-color-hint"><label class="field"><span>Grid color hint</span><input type="color" value={active.gridColor} onInput={e => update({ gridColor: e.currentTarget.value })} /></label>
+                <span>{active.gridColor}</span><button class="text-button" onClick={() => update({ gridColor: null })}>Clear hint</button></div>}
+              <small>Optional hint for detection and grid removal, not proof that every matching pixel is a grid line. After choosing it, detect the grid again and verify the result.</small>
               <button class="button outline wide" onClick={autoGrid}>✧ &nbsp; Detect grid automatically</button>
               <div class="field-grid"><NumberField label="Grid spacing" value={o!.spacing} unit="mm" min={0.01} step={0.1} onChange={spacing => updateOptions({ spacing })} />
                 <NumberField label="Columns" value={o!.columns} min={1} onChange={columns => updateOptions({ columns })} />

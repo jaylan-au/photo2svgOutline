@@ -1,5 +1,6 @@
 import { imageToPlane, validQuad, type Point, type Quad } from './geometry';
 import type { Raster } from './trace';
+import { parseImageColor } from './detection';
 
 export interface DetectedGrid { quad: Quad; columns: number; rows: number }
 interface Line { position: number; slope: number; strength: number }
@@ -7,15 +8,18 @@ interface Line { position: number; slope: number; strength: number }
 // Vote for light and dark narrow ridges independently. Each line is fitted
 // separately, rather than forcing parallel lines, so modest perspective and
 // rotation can be represented by the resulting quadrilateral.
-function findLines(gray: Float32Array, width: number, height: number, vertical: boolean): Line[] {
+function findLines(gray: Float32Array, width: number, height: number, vertical: boolean, hint?: Float32Array): Line[] {
   const across = vertical ? width : height, along = vertical ? height : width;
   const padding = Math.ceil(along * .65), bins = across + padding * 2 + 1;
   const best = new Float32Array(bins), angles = new Float32Array(bins);
   const candidates: { across: number; along: number; value: number }[] = [];
   for (let y = 2; y < height - 2; y++) for (let x = 2; x < width - 2; x++) {
     const i = y * width + x;
-    const delta = vertical ? gray[i] * 2 - gray[i - 2] - gray[i + 2] : gray[i] * 2 - gray[i - 2 * width] - gray[i + 2 * width];
-    if (Math.abs(delta) > 24) candidates.push({ across: vertical ? x : y, along: (vertical ? y : x) - along / 2, value: delta });
+    const offset = vertical ? 2 : 2 * width;
+    const delta = gray[i] * 2 - gray[i - offset] - gray[i + offset];
+    const colorRidge = hint ? Math.max(0, 2 * hint[i] - hint[i - offset] - hint[i + offset]) : 0;
+    const strength = hint ? Math.abs(delta) * (.5 + 1.5 * hint[i]) + 70 * colorRidge : Math.abs(delta);
+    if (strength > 24) candidates.push({ across: vertical ? x : y, along: (vertical ? y : x) - along / 2, value: (delta < 0 ? -1 : 1) * strength });
   }
   for (let angle = -30; angle <= 30; angle++) {
     const slope = angle * .02, light = new Float32Array(bins), dark = new Float32Array(bins);
@@ -103,19 +107,25 @@ function intersection(vertical: Line, horizontal: Line, width: number, height: n
   return { x, y: horizontal.position + horizontal.slope * (x - width / 2) };
 }
 
-export function detectGrid(image: Raster): DetectedGrid | null {
+export function detectGrid(image: Raster, colorHint?: string): DetectedGrid | null {
   const scale = Math.min(1, 600 / Math.max(image.width, image.height));
   const width = Math.max(1, Math.round(image.width * scale)), height = Math.max(1, Math.round(image.height * scale));
   if (width < 30 || height < 30) return null;
   const gray = new Float32Array(width * height);
+  const color = colorHint ? parseImageColor(colorHint) : undefined;
+  const hint = color ? new Float32Array(width * height) : undefined;
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
     const xx = Math.min(image.width - 1, Math.round((x + .5) / scale - .5));
     const yy = Math.min(image.height - 1, Math.round((y + .5) / scale - .5));
     const i = (yy * image.width + xx) * 4;
     gray[y * width + x] = image.data[i] * .299 + image.data[i + 1] * .587 + image.data[i + 2] * .114;
+    if (color && hint) {
+      const distance = Math.hypot(image.data[i] - color.r, image.data[i + 1] - color.g, image.data[i + 2] - color.b);
+      hint[y * width + x] = Math.exp(-(distance * distance) / (2 * 80 * 80));
+    }
   }
-  const xs = regularLines(fitPencil(findLines(gray, width, height, true)), width);
-  const ys = regularLines(fitPencil(findLines(gray, width, height, false)), height);
+  const xs = regularLines(fitPencil(findLines(gray, width, height, true, hint)), width);
+  const ys = regularLines(fitPencil(findLines(gray, width, height, false, hint)), height);
   if (xs.length < 4 || ys.length < 4) return null;
   const xStep = (xs[xs.length - 1].position - xs[0].position) / (xs.length - 1);
   const yStep = (ys[ys.length - 1].position - ys[0].position) / (ys.length - 1);

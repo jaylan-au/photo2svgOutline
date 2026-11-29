@@ -106,6 +106,10 @@ not publish sensitive output on a shared machine.
   counts and spacing, then confirm. On the supplied samples, annotated grid
   lines had mean fitting errors below 0.13 grid squares and maximum errors below
   0.25 squares; this is not a guarantee of physical accuracy.
+- An optional grid-line color can be sampled from the photo. It weights local
+  line candidates in automatic grid detection and removal; geometry, contrast
+  and repeated evidence are still required. Redetect and verify the calibration
+  after choosing a hint. Similar-colored object details may still be affected.
 - When a grid is confirmed, tracing estimates background and line colors,
   suppresses their contributions and tries to retain broad objects of similar
   color. It works best when the image border represents the background and the

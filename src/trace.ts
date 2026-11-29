@@ -1,11 +1,12 @@
 import { insidePolygon, projectiveMap, validQuad, type Point, type Quad } from './geometry';
+import { parseImageColor } from './detection';
 
 export interface Raster { width: number; height: number; data: Uint8ClampedArray }
 export interface TraceOptions {
   sensitivity: number; minArea: number; cleanup: number; lassos: Point[][];
   ignoredColors?: string[]; colorTolerance?: number; fillHoleArea?: number;
   ignoreBorderMarks?: boolean;
-  grid?: { quad: Quad; columns: number; rows: number };
+  grid?: { quad: Quad; columns: number; rows: number; colorHint?: string };
 }
 
 type Color = { r: number; g: number; b: number };
@@ -19,6 +20,12 @@ function gridLineColor(image: Raster, grid: NonNullable<TraceOptions['grid']>, b
   const project = projectiveMap([{ x: 0, y: 0 }, { x: grid.columns, y: 0 },
     { x: grid.columns, y: grid.rows }, { x: 0, y: grid.rows }], grid.quad);
   const bins = new Map<string, { r: number; g: number; b: number; count: number }>();
+  const hint = grid.colorHint ? parseImageColor(grid.colorHint) : undefined;
+  const hintWeight = (color: Color) => {
+    if (!hint) return 1;
+    const distance = Math.hypot(color.r - hint.r, color.g - hint.g, color.b - hint.b);
+    return .5 + 1.5 * Math.exp(-(distance * distance) / (2 * 80 * 80));
+  };
   const pixel = (x: number, y: number): Color | undefined => {
     const xx = Math.round(x), yy = Math.round(y);
     if (xx < 0 || xx >= image.width || yy < 0 || yy >= image.height) return;
@@ -36,13 +43,14 @@ function gridLineColor(image: Raster, grid: NonNullable<TraceOptions['grid']>, b
       if (!Number.isFinite(length) || length < .1) continue;
       const nx = (q.x - p.x) / length, ny = (q.y - p.y) / length;
       const radius = Math.min(10, Math.max(2, Math.ceil(length * 2.5)));
-      let strongest = 45, chosen: Color | undefined;
+      let strongest = 0, chosen: Color | undefined;
       for (let offset = -radius; offset <= radius; offset++) {
         const x = p.x + nx * offset, y = p.y + ny * offset;
         const c = pixel(x, y), a = pixel(x - nx * 2.5, y - ny * 2.5), b = pixel(x + nx * 2.5, y + ny * 2.5);
         if (!c || !a || !b) continue;
         const contrast = Math.hypot(2 * c.r - a.r - b.r, 2 * c.g - a.g - b.g, 2 * c.b - a.b - b.b);
-        if (contrast > strongest) { strongest = contrast; chosen = c; }
+        const score = contrast * hintWeight(c);
+        if (contrast > 45 && score > strongest) { strongest = score; chosen = c; }
       }
       if (!chosen || Math.hypot(chosen.r - base.r, chosen.g - base.g, chosen.b - base.b) < 35) continue;
       const key = `${chosen.r >> 5},${chosen.g >> 5},${chosen.b >> 5}`;
@@ -51,7 +59,9 @@ function gridLineColor(image: Raster, grid: NonNullable<TraceOptions['grid']>, b
       bins.set(key, bin);
     }
   }
-  const best = [...bins.values()].filter(bin => bin.count >= 3).sort((a, b) => b.count - a.count)[0];
+  const best = [...bins.values()].filter(bin => bin.count >= 3).sort((a, b) =>
+    b.count * hintWeight({ r: b.r / b.count, g: b.g / b.count, b: b.b / b.count }) -
+    a.count * hintWeight({ r: a.r / a.count, g: a.g / a.count, b: a.b / a.count }))[0];
   return best && { r: best.r / best.count, g: best.g / best.count, b: best.b / best.count };
 }
 
@@ -98,10 +108,7 @@ export function traceImage(image: Raster, options: TraceOptions): Point[][] {
   const mask = new Uint8Array(width * height);
   const rawMask = options.grid && !hasTransparency ? new Uint8Array(width * height) : undefined;
   const threshold = 150 - options.sensitivity * 1.35;
-  const ignoredColors = (options.ignoredColors ?? []).map(color => {
-    if (!/^#[0-9a-f]{6}$/i.test(color)) throw new Error('Ignored colors must be six-digit hexadecimal colors.');
-    return { r: parseInt(color.slice(1, 3), 16), g: parseInt(color.slice(3, 5), 16), b: parseInt(color.slice(5, 7), 16) };
-  });
+  const ignoredColors = (options.ignoredColors ?? []).map(parseImageColor);
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
     const i = (y * width + x) * 4;
     const inHint = options.lassos.length === 0 || options.lassos.some(p => insidePolygon({ x: x + 0.5, y: y + 0.5 }, p));

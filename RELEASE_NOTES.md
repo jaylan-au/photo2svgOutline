@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added an optional sampled grid-line color hint for detection and grid removal.
 - Added printable reference-grid PDFs for A4, A3 and A2 paper with configurable
   margins and whole 5, 10 or 20 mm squares.
 - Added an image eyedropper to add or replace ignored colors.
