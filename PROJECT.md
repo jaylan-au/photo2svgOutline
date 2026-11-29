@@ -52,6 +52,9 @@ not publish sensitive output on a shared machine.
 - Images are reduced to at most 2400 pixels on the longest side before
   tracing; settings measured in pixels apply to that reduced image. Larger
   images require more processing time and memory.
+- Rotate left or right turns the image and exported outline in 90-degree
+  increments. Lassos and confirmed grid calibration rotate with the image;
+  the assumed full-image width is adjusted to preserve the same pixel scale.
 - For opaque images, the most common border color is treated as background.
   For images with mostly transparent borders, opacity defines the foreground.
   Sensitivity controls color distance; a freehand lasso restricts detection to

@@ -5,11 +5,12 @@ import { detectGrid } from './grid';
 import { createSvg, type SvgOptions } from './svg';
 import type { Raster, TraceOptions } from './trace';
 import { isSlowDetection, updateDetection, type DetectionSettings } from './detection';
+import { rotateImage } from './rotate';
 import type { Point, Quad } from './geometry';
 import { TEST_SVG_PATH } from './testSvgPath';
 
 interface Document {
-  id: string; name: string; url: string; raster: Raster;
+  id: string; name: string; url: string; raster: Raster; rotation: number;
   detection: DetectionSettings; appliedDetection: DetectionSettings; slowDetection: boolean;
   lassos: Point[][]; gridConfirmed: boolean; flatObject: boolean; ignoreBorderMarks: boolean;
   options: SvgOptions;
@@ -30,7 +31,7 @@ async function loadDocument(file: File): Promise<Document> {
     const quad: Quad = [{ x: width * .1, y: height * .1 }, { x: width * .9, y: height * .1 }, { x: width * .9, y: height * .9 }, { x: width * .1, y: height * .9 }];
     const detection: DetectionSettings = { sensitivity: 55, minArea: 25, cleanup: 0, ignoredColors: [], colorTolerance: 30, fillHoleArea: 0 };
     return {
-      id: crypto.randomUUID(), name: file.name, url: URL.createObjectURL(file), raster: { width, height, data },
+      id: crypto.randomUUID(), name: file.name, url: URL.createObjectURL(file), raster: { width, height, data }, rotation: 0,
       detection, appliedDetection: detection, slowDetection: false, lassos: [], gridConfirmed: false, flatObject: false, ignoreBorderMarks: true,
       options: { width, height, imageWidthMm: 0, grid: false, quad, columns: 10, rows: 10, spacing: 10,
         tolerance: 1.5, smooth: false, tension: .5, stroke: '#172c35', strokeWidth: .25,
@@ -154,6 +155,11 @@ export function App() {
     updateOptions({ grid: true, ...found }); setMode('grid');
     setNotice('Grid candidate found. Verify the corners, square count and spacing before using the measurements.');
   };
+  const rotate = (direction: 'left' | 'right') => {
+    if (!active) return;
+    update({ ...rotateImage(active.raster, active.lassos, active.options, direction),
+      rotation: (active.rotation + (direction === 'right' ? 90 : 270)) % 360 });
+  };
   const o = active?.options;
 
   return <div class="app">
@@ -173,13 +179,14 @@ export function App() {
         <aside class="files-panel panel"><div class="panel-heading"><div><span class="section-kicker">01 / COLLECTION</span><h2>Images <span class="count">{documents.length}</span></h2></div>
           <button class="icon-button" onClick={() => inputRef.current?.click()} aria-label="Add images">＋</button></div>
           <div class="file-list">{documents.map((doc, index) => <div class={`file-card ${activeId === doc.id ? 'selected' : ''}`} key={doc.id}>
-            <button class="file-select" onClick={() => { setActiveId(doc.id); setNotice(''); }}><img src={doc.url} alt="" /><span><strong>{doc.name}</strong><small>IMAGE {String(index + 1).padStart(2, '0')} · {doc.raster.width} × {doc.raster.height}</small></span></button>
+            <button class="file-select" onClick={() => { setActiveId(doc.id); setNotice(''); }}><img src={doc.url} alt="" style={{ transform: `rotate(${doc.rotation}deg)` }} /><span><strong>{doc.name}</strong><small>IMAGE {String(index + 1).padStart(2, '0')} · {doc.raster.width} × {doc.raster.height}</small></span></button>
             <button class="remove" onClick={() => remove(doc)} aria-label={`Remove ${doc.name}`}>×</button></div>)}</div>
           <div class="files-foot"><span>◉</span> Processed locally<br /><small>Images stay on this device.</small></div></aside>
         <section class="canvas-panel panel"><div class="panel-heading canvas-heading"><div><span class="section-kicker">02 / EDIT IMAGE</span><h2>Define your outline</h2></div>
           <div class="tool-group"><button class={mode === 'lasso' ? 'active' : ''} onClick={() => setMode('lasso')}>◌ &nbsp; Lasso</button>
             <button class={mode === 'grid' ? 'active' : ''} onClick={() => { setMode('grid'); updateOptions({ grid: true }); }}>⊞ &nbsp; Grid</button></div></div>
           <div class="canvas-meta"><span class="filename">{active.name}</span><span>{active.raster.width} × {active.raster.height} px</span></div>
+          <div class="image-controls"><button class="button outline" onClick={() => rotate('left')}>↶ Rotate left</button><button class="button outline" onClick={() => rotate('right')}>↷ Rotate right</button></div>
           <div class="canvas-stage"><CanvasEditor raster={active.raster} mode={mode} grid={o!.grid} quad={o!.quad} columns={o!.columns} rows={o!.rows} lassos={active.lassos}
             onQuad={quad => updateOptions({ quad })} onLasso={points => update({ lassos: [...active.lassos, points] })} /></div>
           <div class="canvas-help"><span class="help-icon">✳</span><span>{mode === 'lasso' ? 'Draw around each object to focus the trace. Leave empty to use the whole image.' : 'Drag the numbered corners to align the virtual grid with your photo.'}</span>
