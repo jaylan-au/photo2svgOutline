@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Moved tracing to a background worker with progress feedback and an Apply
+  button for object-detection settings when the previous trace was slow.
 - Hid the development-only publish button from the interface while retaining
   programmatic access for browser tests.
 - Added advanced color exclusions and an optional maximum hole-fill area for

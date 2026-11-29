@@ -1,16 +1,17 @@
-import { useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { CanvasEditor } from './CanvasEditor';
 import { SvgPreview } from './SvgPreview';
 import { detectGrid } from './grid';
 import { createSvg, type SvgOptions } from './svg';
-import { traceImage, type Raster } from './trace';
+import type { Raster, TraceOptions } from './trace';
+import { isSlowDetection, updateDetection, type DetectionSettings } from './detection';
 import type { Point, Quad } from './geometry';
 import { TEST_SVG_PATH } from './testSvgPath';
 
 interface Document {
   id: string; name: string; url: string; raster: Raster;
-  sensitivity: number; minArea: number; cleanup: number; lassos: Point[][]; gridConfirmed: boolean; flatObject: boolean; ignoreBorderMarks: boolean;
-  ignoredColors: string[]; colorTolerance: number; fillHoleArea: number;
+  detection: DetectionSettings; appliedDetection: DetectionSettings; slowDetection: boolean;
+  lassos: Point[][]; gridConfirmed: boolean; flatObject: boolean; ignoreBorderMarks: boolean;
   options: SvgOptions;
 }
 
@@ -27,10 +28,10 @@ async function loadDocument(file: File): Promise<Document> {
     ctx.drawImage(bitmap, 0, 0, width, height);
     const data = ctx.getImageData(0, 0, width, height).data;
     const quad: Quad = [{ x: width * .1, y: height * .1 }, { x: width * .9, y: height * .1 }, { x: width * .9, y: height * .9 }, { x: width * .1, y: height * .9 }];
+    const detection: DetectionSettings = { sensitivity: 55, minArea: 25, cleanup: 0, ignoredColors: [], colorTolerance: 30, fillHoleArea: 0 };
     return {
       id: crypto.randomUUID(), name: file.name, url: URL.createObjectURL(file), raster: { width, height, data },
-      sensitivity: 55, minArea: 25, cleanup: 0, lassos: [], gridConfirmed: false, flatObject: false, ignoreBorderMarks: true,
-      ignoredColors: [], colorTolerance: 30, fillHoleArea: 0,
+      detection, appliedDetection: detection, slowDetection: false, lassos: [], gridConfirmed: false, flatObject: false, ignoreBorderMarks: true,
       options: { width, height, imageWidthMm: 0, grid: false, quad, columns: 10, rows: 10, spacing: 10,
         tolerance: 1.5, smooth: false, tension: .5, stroke: '#172c35', strokeWidth: .25,
         dash: 'solid', fill: 'none', hatchColor: '#172c35' },
@@ -61,31 +62,50 @@ export function App() {
   const inputRef = useRef<HTMLInputElement>(null);
   const active = documents.find(doc => doc.id === activeId);
   const update = (patch: Partial<Document>) => setDocuments(docs => docs.map(doc => doc.id === activeId ? { ...doc, ...patch } : doc));
+  const changeDetection = (patch: Partial<DetectionSettings>) => {
+    if (active) update(updateDetection(active.detection, active.appliedDetection, active.slowDetection, patch));
+  };
   const updateOptions = (patch: Partial<SvgOptions>) => {
     if (active) {
       const calibrationChanged = ['grid', 'quad', 'columns', 'rows', 'spacing'].some(key => key in patch && patch[key as keyof SvgOptions] !== active.options[key as keyof SvgOptions]);
       update({ options: { ...active.options, ...patch }, gridConfirmed: calibrationChanged ? false : active.gridConfirmed });
     }
   };
-  const trace = useMemo(() => {
-    if (!active || (active.options.grid && !active.gridConfirmed)) return { rings: [], error: '' };
-    try {
-      const grid = active.options.grid ? { quad: active.options.quad, columns: active.options.columns, rows: active.options.rows } : undefined;
-      return { rings: traceImage(active.raster, {
-        sensitivity: active.sensitivity, minArea: active.minArea, cleanup: active.cleanup, lassos: active.lassos, grid, ignoreBorderMarks: active.ignoreBorderMarks,
-        ignoredColors: active.ignoredColors, colorTolerance: active.colorTolerance, fillHoleArea: active.fillHoleArea,
-      }), error: '' };
-    } catch (error) { return { rings: [], error: error instanceof Error ? error.message : 'Unable to trace the image.' }; }
-  }, [active?.raster, active?.sensitivity, active?.minArea, active?.cleanup, active?.lassos,
-    active?.options.grid, active?.gridConfirmed, active?.options.quad, active?.options.columns, active?.options.rows, active?.ignoreBorderMarks,
-    active?.ignoredColors, active?.colorTolerance, active?.fillHoleArea]);
+  const request = useMemo(() => {
+    if (!active || (active.options.grid && !active.gridConfirmed)) return null;
+    const grid = active.options.grid ? { quad: active.options.quad, columns: active.options.columns, rows: active.options.rows } : undefined;
+    const options: TraceOptions = { ...active.appliedDetection, lassos: active.lassos, grid, ignoreBorderMarks: active.ignoreBorderMarks };
+    return { id: active.id, raster: active.raster, options };
+  }, [active?.id, active?.raster, active?.appliedDetection, active?.lassos, active?.options.grid, active?.gridConfirmed,
+    active?.options.quad, active?.options.columns, active?.options.rows, active?.ignoreBorderMarks]);
+  const [traceState, setTraceState] = useState<{ request: typeof request; rings: Point[][]; error: string } | null>(null);
+  useEffect(() => {
+    if (!request) return;
+    let worker: Worker;
+    try { worker = new Worker(new URL('./traceWorker.ts', import.meta.url), { type: 'module' }); }
+    catch (error) {
+      setTraceState({ request, rings: [], error: `Could not start detection: ${error instanceof Error ? error.message : 'worker unavailable'}` });
+      return;
+    }
+    worker.onmessage = (event: MessageEvent<{ rings: Point[][]; error: string; duration: number }>) => {
+      setTraceState({ request, rings: event.data.rings, error: event.data.error });
+      setDocuments(docs => docs.map(doc => doc.id === request.id ? { ...doc, slowDetection: isSlowDetection(event.data.duration) } : doc));
+    };
+    worker.onerror = event => setTraceState({ request, rings: [], error: `Detection failed: ${event.message || 'worker error'}` });
+    worker.postMessage({ raster: request.raster, options: request.options });
+    return () => worker.terminate();
+  }, [request]);
+  const running = !!request && traceState?.request !== request;
+  const trace = !running && traceState?.request === request ? traceState : { rings: [], error: '' };
+  const pendingDetection = !!active && active.detection !== active.appliedDetection;
   const result = useMemo(() => {
     if (!active) return { svg: '', error: '' };
     if (active.options.grid && !active.gridConfirmed) return { svg: '', error: 'Confirm the grid calibration before exporting.' };
+    if (running) return { svg: '', error: 'Detecting objects…' };
     if (trace.error) return { svg: '', error: trace.error };
     try { return { svg: createSvg(trace.rings, active.options), error: '' }; }
     catch (error) { return { svg: '', error: error instanceof Error ? error.message : 'Unable to create SVG.' }; }
-  }, [trace, active?.options, active?.gridConfirmed]);
+  }, [trace, running, active?.options, active?.gridConfirmed]);
 
   const addFiles = async (files: FileList | File[]) => {
     const loaded: Document[] = [], errors: string[] = [];
@@ -165,27 +185,29 @@ export function App() {
           <div class="canvas-help"><span class="help-icon">✳</span><span>{mode === 'lasso' ? 'Draw around each object to focus the trace. Leave empty to use the whole image.' : 'Drag the numbered corners to align the virtual grid with your photo.'}</span>
             {active.lassos.length > 0 && <button class="text-button" onClick={() => update({ lassos: [] })}>Clear lassos ({active.lassos.length})</button>}</div>
           <div class="preview-header"><div><span class="section-kicker">03 / OUTPUT</span><h2>Outline preview</h2></div><div class="output-actions">
-            {import.meta.env.DEV && <button hidden data-testid="publish-test-svg" disabled={!result.svg || publishing} onClick={() => void publishTestSvg()}>{publishing ? 'Publishing…' : 'Publish for testing'}</button>}
-            <button class="button primary" disabled={!result.svg} onClick={exportSvg}>↓ &nbsp; Export SVG</button></div></div>
+            {import.meta.env.DEV && <button hidden data-testid="publish-test-svg" disabled={!result.svg || pendingDetection || publishing} onClick={() => void publishTestSvg()}>{publishing ? 'Publishing…' : 'Publish for testing'}</button>}
+            <button class="button primary" disabled={!result.svg || pendingDetection} onClick={exportSvg}>↓ &nbsp; Export SVG</button></div></div>
           <div class="preview-stage">{result.svg ? <SvgPreview key={active.id} svg={result.svg} /> : <div class="preview-placeholder">◇<p>{result.error}</p></div>}</div>
           <p class="preview-caption">Dimensions include half the stroke width as padding. Review scale and shape before fabrication.</p>
         </section>
         <aside class="settings panel"><div class="panel-heading"><div><span class="section-kicker">04 / FINE TUNE</span><h2>Trace settings</h2></div><span class="sliders-icon">☷</span></div>
           <div class="setting-section"><div class="setting-title"><span>01</span> Object detection</div><p>Isolate objects against a mostly solid background.</p>
-            <RangeField label="Sensitivity" value={active.sensitivity} min={0} max={100} onChange={sensitivity => update({ sensitivity })} hint="Higher values detect subtler color differences." />
-            <RangeField label="Minimum object area" value={active.minArea} min={1} max={500} onChange={minArea => update({ minArea })} hint="Remove specks smaller than this area (pixels²)." />
-            <RangeField label="Edge cleanup" value={active.cleanup} min={0} max={3} onChange={cleanup => update({ cleanup })} hint="Remove thin protrusions; may also remove fine features." />
+            <RangeField label="Sensitivity" value={active.detection.sensitivity} min={0} max={100} onChange={sensitivity => changeDetection({ sensitivity })} hint="Higher values detect subtler color differences." />
+            <RangeField label="Minimum object area" value={active.detection.minArea} min={1} max={500} onChange={minArea => changeDetection({ minArea })} hint="Remove specks smaller than this area (pixels²)." />
+            <RangeField label="Edge cleanup" value={active.detection.cleanup} min={0} max={3} onChange={cleanup => changeDetection({ cleanup })} hint="Remove thin protrusions; may also remove fine features." />
             <details><summary>Advanced color and texture</summary>
               <small>Ignored colors are treated as background, even inside objects. Filling holes can remove real details.</small>
-              {active.ignoredColors.map((color, index) => <div class="ignored-color" key={index}>
-                <label class="field"><span>Ignored color {index + 1}</span><input type="color" value={color} onInput={e => update({ ignoredColors: active.ignoredColors.map((item, i) => i === index ? e.currentTarget.value : item) })} /></label>
-                <button class="text-button" onClick={() => update({ ignoredColors: active.ignoredColors.filter((_, i) => i !== index) })}>Remove</button>
+              {active.detection.ignoredColors.map((color, index) => <div class="ignored-color" key={index}>
+                <label class="field"><span>Ignored color {index + 1}</span><input type="color" value={color} onInput={e => changeDetection({ ignoredColors: active.detection.ignoredColors.map((item, i) => i === index ? e.currentTarget.value : item) })} /></label>
+                <button class="text-button" onClick={() => changeDetection({ ignoredColors: active.detection.ignoredColors.filter((_, i) => i !== index) })}>Remove</button>
               </div>)}
-              <button class="button outline wide" onClick={() => update({ ignoredColors: [...active.ignoredColors, '#808080'] })}>Add ignored color</button>
-              {active.ignoredColors.length > 0 && <RangeField label="Color tolerance" value={active.colorTolerance} min={0} max={200} onChange={colorTolerance => update({ colorTolerance })} hint="Larger values ignore more similar colors." />}
-              <NumberField label="Fill holes up to" value={active.fillHoleArea} unit="px²" min={0} onChange={fillHoleArea => update({ fillHoleArea })} />
+              <button class="button outline wide" onClick={() => changeDetection({ ignoredColors: [...active.detection.ignoredColors, '#808080'] })}>Add ignored color</button>
+              {active.detection.ignoredColors.length > 0 && <RangeField label="Color tolerance" value={active.detection.colorTolerance} min={0} max={200} onChange={colorTolerance => changeDetection({ colorTolerance })} hint="Larger values ignore more similar colors." />}
+              <NumberField label="Fill holes up to" value={active.detection.fillHoleArea} unit="px²" min={0} onChange={fillHoleArea => changeDetection({ fillHoleArea })} />
               <small>Zero leaves all detected holes intact.</small>
             </details>
+            <button class="button outline wide" disabled={!pendingDetection || running} onClick={() => update({ appliedDetection: active.detection })}>Apply detection settings</button>
+            <small role="status">{running ? 'Detecting objects…' : pendingDetection ? 'Settings changed. Apply to update the outline.' : active.slowDetection ? 'Detection is slow; changes require Apply.' : 'Detection updates automatically.'}</small>
           </div>
           <div class="setting-section"><div class="setting-title"><span>02</span> Scale & perspective</div>
             <label class="check"><input type="checkbox" checked={active.flatObject} onChange={e => update({ flatObject: e.currentTarget.checked })} /> Object is flat and lies in the reference plane</label>

@@ -63,6 +63,9 @@ not publish sensitive output on a shared machine.
   removes small foreground components; edge cleanup performs a morphological
   opening that can remove fine details. Simplification and optional Catmull-Rom
   curves trade precision for fewer points and can change the shape.
+- Detection runs in a background worker. When the last run for an image took
+  at least 0.5 seconds, object-detection setting changes wait for Apply; faster
+  runs update automatically. Export is disabled while changes are pending.
 - Without a grid, the entered width is an assumed scale of the whole photo, not
   the object width. This assumes a front-facing plane and no lens distortion.
   No export is generated until a valid width is entered.
