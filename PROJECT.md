@@ -56,7 +56,7 @@ not publish sensitive output on a shared machine.
   increments. Lassos and confirmed grid calibration rotate with the image;
   the assumed full-image width is adjusted to preserve the same pixel scale.
 - Image zoom and pan only change the editor view, not the trace or export.
-  Select Pan and drag, or focus the image and use arrow keys; reset restores
+  Select Pan and drag anywhere in the image area, or focus the image and use arrow keys; reset restores
   the fitted view.
 - For opaque images, the most common border color is treated as background.
   For images with mostly transparent borders, opacity defines the foreground.

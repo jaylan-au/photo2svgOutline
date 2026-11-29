@@ -185,12 +185,12 @@ export function App() {
         <section class="canvas-panel panel"><div class="panel-heading canvas-heading"><div><span class="section-kicker">02 / EDIT IMAGE</span><h2>Define your outline</h2></div>
           <div class="tool-group"><button class={mode === 'lasso' ? 'active' : ''} onClick={() => setMode('lasso')}>◌ &nbsp; Lasso</button>
             <button class={mode === 'grid' ? 'active' : ''} onClick={() => { setMode('grid'); updateOptions({ grid: true }); }}>⊞ &nbsp; Grid</button>
-            <button class={mode === 'pan' ? 'active' : ''} onClick={() => setMode('pan')}>✋ &nbsp; Pan</button></div></div>
+            <button class={mode === 'pan' ? 'active' : ''} aria-pressed={mode === 'pan'} onClick={() => setMode('pan')}>✋ &nbsp; Pan</button></div></div>
           <div class="canvas-meta"><span class="filename">{active.name}</span><span>{active.raster.width} × {active.raster.height} px</span></div>
           <div class="image-controls"><button class="button outline" onClick={() => rotate('left')}>↶ Rotate left</button><button class="button outline" onClick={() => rotate('right')}>↷ Rotate right</button></div>
           <CanvasEditor key={active.id} raster={active.raster} mode={mode} grid={o!.grid} quad={o!.quad} columns={o!.columns} rows={o!.rows} lassos={active.lassos}
             onQuad={quad => updateOptions({ quad })} onLasso={points => update({ lassos: [...active.lassos, points] })} />
-          <div class="canvas-help"><span class="help-icon">✳</span><span>{mode === 'lasso' ? 'Draw around each object to focus the trace. Leave empty to use the whole image.' : mode === 'grid' ? 'Drag the numbered corners to align the virtual grid with your photo.' : 'Drag the image to pan, or focus it and use the arrow keys.'}</span>
+          <div class="canvas-help"><span class="help-icon">✳</span><span>{mode === 'lasso' ? 'Draw around each object to focus the trace. Leave empty to use the whole image. Select Pan to move the view.' : mode === 'grid' ? 'Drag the numbered corners to align the virtual grid with your photo. Select Pan to move the view.' : 'Drag anywhere in the image area to pan, or focus the image and use the arrow keys.'}</span>
             {active.lassos.length > 0 && <button class="text-button" onClick={() => update({ lassos: [] })}>Clear lassos ({active.lassos.length})</button>}</div>
           <div class="preview-header"><div><span class="section-kicker">03 / OUTPUT</span><h2>Outline preview</h2></div><div class="output-actions">
             {import.meta.env.DEV && <button hidden data-testid="publish-test-svg" disabled={!result.svg || pendingDetection || publishing} onClick={() => void publishTestSvg()}>{publishing ? 'Publishing…' : 'Publish for testing'}</button>}

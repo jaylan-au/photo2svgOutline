@@ -10,10 +10,12 @@ interface Props {
 
 export function CanvasEditor(props: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const gesture = useRef<{ id: number; corner?: number; points?: Point[]; pan?: { x: number; y: number; startX: number; startY: number } } | null>(null);
   const latest = useRef(props);
   latest.current = props;
   const [view, setView] = useState({ zoom: 1, x: 0, y: 0 });
+  const [redraw, setRedraw] = useState(0);
 
   useEffect(() => {
     const canvas = ref.current;
@@ -59,7 +61,7 @@ export function CanvasEditor(props: Props) {
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(i + 1), p.x, p.y);
       });
     }
-  });
+  }, [props.raster, props.lassos, props.grid, props.quad, props.columns, props.rows, view.zoom, redraw]);
 
   const position = (event: PointerEvent): Point => {
     const canvas = ref.current!, box = canvas.getBoundingClientRect();
@@ -67,17 +69,21 @@ export function CanvasEditor(props: Props) {
   };
   const down = (event: PointerEvent) => {
     if (event.button !== 0 || gesture.current) return;
-    const p = position(event), current = latest.current;
+    const current = latest.current;
     if (current.mode === 'pan') {
       gesture.current = { id: event.pointerId, pan: { x: event.clientX, y: event.clientY, startX: view.x, startY: view.y } };
-    } else if (current.mode === 'grid' && current.grid) {
-      const radius = current.raster.width / Math.max(ref.current!.getBoundingClientRect().width, 1) * 20;
-      const index = current.quad.findIndex(q => Math.hypot(q.x - p.x, q.y - p.y) <= radius);
-      if (index < 0) return;
-      gesture.current = { id: event.pointerId, corner: index };
-    } else if (current.mode === 'lasso') gesture.current = { id: event.pointerId, points: [p] };
-    else return;
-    ref.current!.setPointerCapture(event.pointerId);
+    } else {
+      if (event.target !== ref.current) return;
+      const p = position(event);
+      if (current.mode === 'grid' && current.grid) {
+        const radius = current.raster.width / Math.max(ref.current!.getBoundingClientRect().width, 1) * 20;
+        const index = current.quad.findIndex(q => Math.hypot(q.x - p.x, q.y - p.y) <= radius);
+        if (index < 0) return;
+        gesture.current = { id: event.pointerId, corner: index };
+      } else if (current.mode === 'lasso') gesture.current = { id: event.pointerId, points: [p] };
+      else return;
+    }
+    stageRef.current!.setPointerCapture(event.pointerId);
   };
   const move = (event: PointerEvent) => {
     if (!gesture.current || gesture.current.id !== event.pointerId) return;
@@ -108,7 +114,10 @@ export function CanvasEditor(props: Props) {
     if (gesture.current?.id !== event.pointerId) return;
     const points = gesture.current?.points;
     gesture.current = null;
-    if (!cancelled && points && points.length >= 3) latest.current.onLasso(points);
+    if (points) {
+      if (!cancelled && points.length >= 3) latest.current.onLasso(points);
+      else setRedraw(current => current + 1);
+    }
   };
   const zoomBy = (factor: number) => setView(current => ({ ...current, zoom: Math.min(8, Math.max(.5, current.zoom * factor)) }));
   return <>
@@ -118,9 +127,10 @@ export function CanvasEditor(props: Props) {
       <button class="button outline" aria-label="Zoom in image" disabled={view.zoom >= 8} onClick={() => zoomBy(1.25)}>+</button>
       <button class="button outline" onClick={() => setView({ zoom: 1, x: 0, y: 0 })}>Reset image view</button>
     </div>
-    <div class="canvas-stage"><canvas ref={ref} class={`editor-canvas ${props.mode}`}
+    <div ref={stageRef} class={`canvas-stage ${props.mode}`} onPointerDown={down} onPointerMove={move}
+      onPointerUp={e => up(e)} onPointerCancel={e => up(e, true)} onLostPointerCapture={e => up(e, true)}>
+      <canvas ref={ref} class={`editor-canvas ${props.mode}`}
       style={{ width: `min(100%, ${510 * props.raster.width / props.raster.height}px)`, transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}
-      onPointerDown={down} onPointerMove={move} onPointerUp={e => up(e)} onPointerCancel={e => up(e, true)} onLostPointerCapture={e => up(e, true)}
       onKeyDown={e => {
         const movement: Record<string, [number, number]> = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] };
         const delta = movement[e.key];

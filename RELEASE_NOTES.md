@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed slow image panning on large photos and allowed dragging from the
+  surrounding image area in Pan mode.
 - Added zoom, pan and reset controls to the input image editor.
 - Enlarged the outline preview to match the image editor.
 - Added left and right image rotation, retaining lasso and grid alignment.
