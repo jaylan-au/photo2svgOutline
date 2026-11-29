@@ -66,6 +66,20 @@ describe('tracing', () => {
     expect(() => traceImage(image, { sensitivity: 55, minArea: 25, cleanup: 0, lassos: [],
       grid: { quad: options.quad, columns: 4, rows: 4 } })).toThrow(/distinguish the grid/);
   });
+  it('does not restore a thick grid merely because it lies inside a lasso', () => {
+    const grid = { quad: [{ x: 20, y: 20 }, { x: 180, y: 20 }, { x: 180, y: 180 }, { x: 20, y: 180 }] as Quad, columns: 4, rows: 4 };
+    const image = raster(200, 200, (x, y) => x >= 20 && x <= 180 && y >= 20 && y <= 180 &&
+      ((x - 20) % 40 < 9 || (y - 20) % 40 < 9) ? 0 : 255);
+    for (let y = 35; y < 52; y++) for (let x = 35; x < 52; x++) {
+      const i = (y * image.width + x) * 4;
+      image.data[i] = 220; image.data[i + 1] = 20; image.data[i + 2] = 20;
+    }
+    const lassos = [[{ x: 30, y: 30 }, { x: 115, y: 30 }, { x: 115, y: 115 }, { x: 30, y: 115 }]];
+    const rings = traceImage(image, { sensitivity: 55, minArea: 25, cleanup: 0, lassos, grid });
+    expect(rings).toHaveLength(1);
+    expect(insidePolygon({ x: 43, y: 43 }, rings[0])).toBe(true);
+    expect(insidePolygon({ x: 101, y: 100 }, rings[0])).toBe(false);
+  });
   it('lets users retain small edge objects when filtering border marks', () => {
     const grid = { quad: [{ x: 20, y: 20 }, { x: 140, y: 20 }, { x: 140, y: 120 }, { x: 20, y: 120 }] as Quad, columns: 6, rows: 5 };
     const image = raster(160, 140, (x, y) => x >= 20 && x <= 140 && y >= 20 && y <= 120 && ((x - 20) % 20 === 0 || (y - 20) % 20 === 0) ? 255 : 0);

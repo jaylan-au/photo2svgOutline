@@ -125,7 +125,7 @@ export function traceImage(image: Raster, options: TraceOptions): Point[][] {
     forEachComponent(cores, width, height, (pixels, touchesBorder) => {
       if (touchesBorder || pixels.length < minCore) return;
       const overlap = pixels.reduce((sum, i) => sum + mask[i], 0);
-      if (!hasDistinctForeground || options.lassos.length || overlap >= Math.max(25, pixels.length * .1)) {
+      if (!hasDistinctForeground || overlap >= Math.max(25, pixels.length * .1)) {
         for (const i of pixels) mask[i] = 1;
       }
     });

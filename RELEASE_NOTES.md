@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Avoid restoring grid-colored components solely because they are inside a lasso
+  when distinct foreground has already been found.
 - Added pan, zoom and reset controls to the SVG preview, and increased the
   maximum processed image dimension from 1200 to 2400 pixels.
 - Improved automatic detection of rotated and perspective grids, added

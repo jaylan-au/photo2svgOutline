@@ -86,7 +86,8 @@ not publish sensitive output on a shared machine.
   artifacts can remain with glare, complex backgrounds or incorrect calibration.
   Small components near the image edge are filtered by default in grid mode;
   disable that option or draw a lasso to avoid this filter. If a distinct-color object
-  is already detected, a separate grid-colored object may need its own lasso.
+  is already detected, a separate grid-colored object may not be recovered,
+  even inside a lasso, because doing so can also restore the grid.
   Grid removal is not supported on images with mostly transparent borders and
   will report an error rather than include their grid silently.
 - The SVG is cropped to the outline with half a stroke width of padding on
