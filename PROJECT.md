@@ -104,7 +104,7 @@ not publish sensitive output on a shared machine.
 - The SVG is cropped to the outline with half a stroke width of padding on
   each side; dimensions are in millimeters. Internal holes use even-odd fill.
   Check exports against a known reference before making physical parts.
-- Use the preview zoom buttons and drag or arrow keys to pan; reset restores
+- The outline preview is sized to match the image editor. Use the preview zoom buttons and drag or arrow keys to pan; reset restores
   the fitted view. Preview navigation does not change the exported SVG.
 
 ## Architecture
