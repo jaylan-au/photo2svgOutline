@@ -100,7 +100,9 @@ not publish sensitive output on a shared machine.
   checkbox records the assumption and controls the warning; it does not change
   the trace or correct the shape of a raised or curved object.
 - Automatic detection fits two families of narrow straight grid lines, including
-  modest rotation, perspective and gaps. Strong rotation, severe perspective,
+  modest rotation, perspective and gaps. It refines the outer fitted lines
+  against full-resolution cross-sections to better center them; unclear or
+  occluded sections are rejected. Strong rotation, severe perspective,
   blurred lines or irregular spacing can require manual calibration. A detected
   grid is a candidate, not a measurement guarantee: verify the handles, square
   counts and spacing, then confirm. On the supplied samples, annotated grid

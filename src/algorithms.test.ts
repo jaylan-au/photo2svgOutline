@@ -158,6 +158,35 @@ describe('calibration', () => {
     expect(detected?.rows).toBe(4);
     expect(detectGrid(raster(100, 100, () => 255))).toBeNull();
   });
+  it.each([
+    { base: 240, amplitude: -190, sigma: 1.6, occluded: false },
+    { base: 20, amplitude: 200, sigma: 3, occluded: false },
+    { base: 240, amplitude: -190, sigma: 2, occluded: true },
+  ])('aligns rotated grid lines to their centers after downsampling ($base/$sigma/$occluded)', ({ base, amplitude, sigma, occluded }) => {
+    const width = 1200, height = 900, step = 90, sx = .035, sy = -.025, ox = 75.3, oy = 60.7;
+    const distance = (value: number) => Math.abs(value - Math.round(value / step) * step);
+    const image = raster(width, height, (x, y) => {
+      const xx = x + .5, yy = y + .5;
+      if (occluded && x > 380 && x < 720 && y > 240 && y < 580) return 120;
+      const d = Math.min(distance(xx - ox - sx * (yy - height / 2)), distance(yy - oy - sy * (xx - width / 2)));
+      return base + amplitude * Math.exp(-d * d / (2 * sigma ** 2));
+    });
+    const grid = detectGrid(image);
+    expect(grid).not.toBeNull();
+    if (!grid) return;
+    const map = imageToPlane(grid.quad, grid.columns, grid.rows);
+    const errors: number[] = [];
+    for (const y of [220, 450, 680]) for (let i = 1; i < 11; i++) {
+      const value = map({ x: ox + i * step + sx * (y - height / 2), y }).x;
+      errors.push(Math.abs(value - Math.round(value)) * step);
+    }
+    for (const x of [300, 600, 900]) for (let i = 1; i < 8; i++) {
+      const value = map({ x, y: oy + i * step + sy * (x - width / 2) }).y;
+      errors.push(Math.abs(value - Math.round(value)) * step);
+    }
+    expect(Math.max(...errors)).toBeLessThan(2);
+    expect(errors.reduce((sum, error) => sum + error, 0) / errors.length).toBeLessThan(.8);
+  });
   it('detects a perspective grid despite an occluding object', () => {
     const quad: Quad = [{ x: 25, y: 25 }, { x: 210, y: 35 }, { x: 220, y: 180 }, { x: 10, y: 170 }];
     const toPlane = imageToPlane(quad, 8, 6);

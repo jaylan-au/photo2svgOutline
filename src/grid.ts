@@ -107,6 +107,84 @@ function intersection(vertical: Line, horizontal: Line, width: number, height: n
   return { x, y: horizontal.position + horizontal.slope * (x - width / 2) };
 }
 
+// Refine coarse line fits against full-resolution cross-sections. Requiring
+// similar backgrounds on both sides and rejecting outliers avoids pulling a
+// line toward object edges, crossings or isolated marks.
+function refineLine(image: Raster, line: Line, vertical: boolean, scale: number, reducedAlong: number,
+  reducedAcross: number, crossings: Line[], step: number, hint?: ReturnType<typeof parseImageColor>): Line {
+  const across = vertical ? image.width : image.height, along = vertical ? image.height : image.width;
+  const predict = (value: number) => (line.position + line.slope * (value * scale - .5 - reducedAlong / 2) + .5) / scale;
+  const fallback: Line = { ...line, position: predict(along / 2) };
+  if (!line.strength) return fallback;
+  const radius = Math.max(2, Math.min(20, Math.floor(step / scale * .22)));
+  const observations: { along: number; center: number }[] = [];
+  const signal = (acrossPixel: number, alongPixel: number): number | undefined => {
+    const x = vertical ? acrossPixel : alongPixel, y = vertical ? alongPixel : acrossPixel;
+    if (x < 0 || y < 0 || x >= image.width || y >= image.height) return;
+    const i = (y * image.width + x) * 4;
+    if (image.data[i + 3] < 128) return;
+    const r = image.data[i], g = image.data[i + 1], b = image.data[i + 2];
+    if (hint) {
+      const distance = Math.hypot(r - hint.r, g - hint.g, b - hint.b);
+      return 255 * Math.exp(-(distance * distance) / (2 * 80 * 80));
+    }
+    return r * .299 + g * .587 + b * .114;
+  };
+  for (let sample = 1; sample < 80; sample++) {
+    const alongPixel = Math.floor(sample * along / 80), alongPosition = alongPixel + .5;
+    const expected = predict(alongPosition), center = Math.floor(expected);
+    if (center - radius < 0 || center + radius >= across) continue;
+    const reducedPosition = alongPosition * scale - .5, reducedOther = expected * scale - .5;
+    if (crossings.some(other => Math.abs(reducedPosition - other.position - other.slope * (reducedOther - reducedAcross / 2)) < 3)) continue;
+    const profile: number[] = [];
+    for (let offset = -radius; offset <= radius; offset++) {
+      const value = signal(center + offset, alongPixel);
+      if (value === undefined) break;
+      profile.push(value);
+    }
+    if (profile.length !== radius * 2 + 1) continue;
+    const left = profile[0], right = profile[profile.length - 1];
+    if (Math.abs(left - right) > 35) continue;
+    const base = (left + right) / 2;
+    let peak = 0;
+    for (let i = 1; i < profile.length - 1; i++) if (Math.abs(profile[i] - base) > Math.abs(peak)) peak = profile[i] - base;
+    if (Math.abs(peak) < 20) continue;
+    let weighted = 0, total = 0;
+    for (let i = 1; i < profile.length - 1; i++) {
+      const weight = Math.max(0, Math.sign(peak) * (profile[i] - base) - Math.abs(peak) * .2);
+      weighted += (center - radius + i + .5) * weight; total += weight;
+    }
+    if (total) observations.push({ along: alongPosition - along / 2, center: weighted / total });
+  }
+  if (observations.length < 8) return fallback;
+  const median = (values: number[]) => {
+    const sorted = values.slice().sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)];
+  };
+  const offsets = observations.map(p => p.center - predict(p.along + along / 2));
+  const middle = median(offsets);
+  let candidates = observations.filter((_, i) => Math.abs(offsets[i] - middle) <= Math.max(2, radius * .7));
+  const fit = (points: typeof observations) => {
+    const x = points.reduce((sum, p) => sum + p.along, 0) / points.length;
+    const y = points.reduce((sum, p) => sum + p.center, 0) / points.length;
+    const variance = points.reduce((sum, p) => sum + (p.along - x) ** 2, 0);
+    const slope = variance ? points.reduce((sum, p) => sum + (p.along - x) * (p.center - y), 0) / variance : line.slope;
+    return { position: y - slope * x, slope };
+  };
+  if (candidates.length < 8) return fallback;
+  let result = fit(candidates);
+  const errors = candidates.map(p => Math.abs(p.center - result.position - result.slope * p.along));
+  const limit = Math.max(1, median(errors) * 3);
+  candidates = candidates.filter((_, i) => errors[i] <= limit);
+  if (candidates.length < 8) return fallback;
+  const span = Math.max(...candidates.map(p => p.along)) - Math.min(...candidates.map(p => p.along));
+  if (span < along * .4) return fallback;
+  result = fit(candidates);
+  if (Math.abs(result.position - fallback.position) > radius ||
+      Math.abs(result.slope - fallback.slope) * along / 2 > radius) return fallback;
+  return { ...line, ...result };
+}
+
 export function detectGrid(image: Raster, colorHint?: string): DetectedGrid | null {
   const scale = Math.min(1, 600 / Math.max(image.width, image.height));
   const width = Math.max(1, Math.round(image.width * scale)), height = Math.max(1, Math.round(image.height * scale));
@@ -145,6 +223,13 @@ export function detectGrid(image: Raster, colorHint?: string): DetectedGrid | nu
   ];
   if (residuals.reduce((sum, error) => sum + error, 0) / residuals.length > .18 ||
       residuals.filter(error => error > .3).length > residuals.length * .25) return null;
-  quad = quad.map(p => ({ x: p.x / scale, y: p.y / scale })) as Quad;
+  const left = refineLine(image, xs[0], true, scale, height, width, ys, xStep, color);
+  const right = refineLine(image, xs[xs.length - 1], true, scale, height, width, ys, xStep, color);
+  const top = refineLine(image, ys[0], false, scale, width, height, xs, yStep, color);
+  const bottom = refineLine(image, ys[ys.length - 1], false, scale, width, height, xs, yStep, color);
+  const refined: Quad = [intersection(left, top, image.width, image.height), intersection(right, top, image.width, image.height),
+    intersection(right, bottom, image.width, image.height), intersection(left, bottom, image.width, image.height)];
+  if (validQuad(refined) && refined.every(p => p.x >= 0 && p.y >= 0 && p.x < image.width && p.y < image.height)) quad = refined;
+  else quad = quad.map(p => ({ x: (p.x + .5) / scale, y: (p.y + .5) / scale })) as Quad;
   return { quad, columns: xs.length - 1, rows: ys.length - 1 };
 }
