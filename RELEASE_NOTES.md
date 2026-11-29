@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Added collection ZIP export for every export-ready image, with collision-safe
+  filenames and a clear summary of skipped documents.
+- Added a portable real-photo fixture manifest and Vitest harness under
+  `test-fixtures/real-photo`.
+- Restricted grid-color removal to calibrated grid-line neighborhoods to
+  preserve grid-colored detail away from the grid.
 - Added an optional per-color Blend treatment for consistently surrounded
   regions, alongside the existing Exclude treatment.
 - Increased printed grid line thickness to 0.4 mm.

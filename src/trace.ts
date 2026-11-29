@@ -105,6 +105,12 @@ export function traceImage(image: Raster, options: TraceOptions): Point[][] {
     const t = length ? Math.max(0, Math.min(1, ((color.r - base.r) * r + (color.g - base.g) * g + (color.b - base.b) * b) / length)) : 0;
     return distanceTo(color, { r: base.r + t * r, g: base.g + t * g, b: base.b + t * b }) < 35;
   }) : [];
+  const gridProject = options.grid ? projectiveMap(
+    [{ x: 0, y: 0 }, { x: options.grid.columns, y: 0 },
+      { x: options.grid.columns, y: options.grid.rows }, { x: 0, y: options.grid.rows }],
+    options.grid.quad,
+  ) : undefined;
+  const gridLineBand = .055;
   const mask = new Uint8Array(width * height);
   const rawMask = options.grid && !hasTransparency ? new Uint8Array(width * height) : undefined;
   const threshold = 150 - options.sensitivity * 1.35;
@@ -124,7 +130,13 @@ export function traceImage(image: Raster, options: TraceOptions): Point[][] {
     }
     let distance = background ? Math.hypot(data[i] - background.r / background.count, data[i + 1] - background.g / background.count, data[i + 2] - background.b / background.count) : 0;
     if (rawMask) rawMask[y * width + x] = distance > threshold ? 1 : 0;
-    if (palette.length && base && line) {
+    let onGridLine = false;
+    if (gridProject) {
+      const plane = gridProject({ x, y });
+      onGridLine = Math.abs(plane.x - Math.round(plane.x)) <= gridLineBand ||
+        Math.abs(plane.y - Math.round(plane.y)) <= gridLineBand;
+    }
+    if (palette.length && base && line && onGridLine) {
       const r = line.r - base.r, g = line.g - base.g, b = line.b - base.b, length = r * r + g * g + b * b;
       const t = length ? Math.max(0, Math.min(1, ((data[i] - base.r) * r + (data[i + 1] - base.g) * g + (data[i + 2] - base.b) * b) / length)) : 0;
       distance = Math.min(distance, Math.hypot(data[i] - base.r - t * r, data[i + 1] - base.g - t * g, data[i + 2] - base.b - t * b));

@@ -28,8 +28,10 @@ PNG, JPEG, WebP and other browser-supported formats can be used.
    cleanup while checking the preview. If detection is slow, changes wait for
    **Apply detection settings** before the outline updates.
 4. **Refine and export.** Choose the path geometry, line and fill styles.
-   Inspect the preview, then select **Export SVG**. Export each image
-   individually.
+   Inspect the preview, then select **Export SVG** for the active image or
+   **Export collection** to download a ZIP of every export-ready image.
+   Collection export skips images that need a valid width or grid confirmation
+   and reports which documents were skipped.
 
 Under **Advanced color and texture**, pick colors directly from the image or
 choose them manually. **Exclude** treats matching colors as background;
@@ -76,6 +78,7 @@ artifacts can remain.
 ```sh
 npm test              # Run tests
 npm run test:samples  # Run optional local-photo regressions
+npm run test:fixtures # Run the portable real-photo fixture harness
 npm run build         # Type-check and create a production build
 ```
 

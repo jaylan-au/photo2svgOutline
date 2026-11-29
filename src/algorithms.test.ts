@@ -138,6 +138,25 @@ describe('tracing', () => {
     expect(() => traceImage(image, { sensitivity: 55, minArea: 25, cleanup: 0, lassos: [],
       grid: { quad: options.quad, columns: 4, rows: 4 } })).toThrow(/distinguish the grid/);
   });
+  it('does not suppress grid-colored detail away from calibrated grid lines', () => {
+    const grid = { quad: [{ x: 20, y: 20 }, { x: 140, y: 20 }, { x: 140, y: 120 }, { x: 20, y: 120 }] as Quad,
+      columns: 6, rows: 5, colorHint: '#dc0000' };
+    const image = raster(160, 140, (x, y) => {
+      const onGrid = x >= 20 && x <= 140 && y >= 20 && y <= 120 &&
+        ((x - 20) % 20 === 0 || (y - 20) % 20 === 0);
+      const inObject = x >= 50 && x < 110 && y >= 48 && y < 96;
+      return onGrid || inObject ? 220 : 255;
+    });
+    for (let y = 0; y < 140; y++) for (let x = 0; x < 160; x++) {
+      if (image.data[(y * 160 + x) * 4] === 220) {
+        const i = (y * 160 + x) * 4;
+        image.data[i] = 220; image.data[i + 1] = 0; image.data[i + 2] = 0;
+      }
+    }
+    const rings = traceImage(image, { sensitivity: 55, minArea: 25, cleanup: 0, lassos: [], grid });
+    expect(rings).toHaveLength(1);
+    expect(insidePolygon({ x: 78, y: 72 }, rings[0])).toBe(true);
+  });
   it('can retain a broad object matching the hinted grid color', () => {
     const grid = { quad: [{ x: 20, y: 20 }, { x: 140, y: 20 }, { x: 140, y: 120 }, { x: 20, y: 120 }] as Quad,
       columns: 6, rows: 5, colorHint: '#dc0000' };

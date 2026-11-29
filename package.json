@@ -8,10 +8,12 @@
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
     "test:samples": "vitest run src/samples.test.ts",
+    "test:fixtures": "vitest run src/realPhotoFixtures.test.ts",
     "test:watch": "vitest"
   },
   "dependencies": {
     "jspdf": "^4.2.1",
+    "jszip": "^3.10.2",
     "preact": "^10.27.0"
   },
   "devDependencies": {

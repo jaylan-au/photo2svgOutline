@@ -143,14 +143,13 @@ with synthetic raster fixtures via Vitest.
 
 ## Follow-up work
 
-- Improve automatic grid detection for severe perspective, rotation, partial
-  occlusion and uneven illumination, and add stronger confidence verification.
-- Improve grid removal without erasing fine details, segmentation of busy
+- Improve automatic grid detection for severe perspective, partial occlusion
+  and uneven illumination, and add stronger confidence verification.
+- Continue grid-removal work for fine-detail preservation, segmentation of busy
   backgrounds and objects that match the background, and support edge tracing
   beyond filled silhouettes.
 - Flexible-edge/mesh calibration for warped grids and lens correction; the
   current four-corner net models perspective only.
 - Physical minimum feature size and better fuzzy-edge regularization.
-- Export a collection together (currently export one image at a time), richer
-  fill controls, persistent workspaces, accessible non-pointer lasso editing,
-  large-image performance and portable real-photo regression fixtures.
+- Richer fill controls, persistent workspaces, accessible non-pointer lasso
+  editing and large-image performance.

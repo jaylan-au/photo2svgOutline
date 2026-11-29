@@ -9,6 +9,7 @@ import { isSlowDetection, sampleImageColor, updateDetection, type DetectionSetti
 import { rotateImage } from './rotate';
 import type { Point, Quad } from './geometry';
 import { TEST_SVG_PATH } from './testSvgPath';
+import { createCollectionZip, type CollectionSvg } from './collectionExport';
 
 interface Document {
   id: string; name: string; url: string; raster: Raster; rotation: number;
@@ -64,6 +65,7 @@ export function App() {
   const [pickerMessage, setPickerMessage] = useState('');
   const [notice, setNotice] = useState('');
   const [publishing, setPublishing] = useState(false);
+  const [exportingCollection, setExportingCollection] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const active = documents.find(doc => doc.id === activeId);
   const update = (patch: Partial<Document>) => setDocuments(docs => docs.map(doc => doc.id === activeId ? { ...doc, ...patch } : doc));
@@ -160,6 +162,62 @@ export function App() {
     link.href = url; link.download = `${active.name.replace(/\.[^.]+$/, '') || 'outline'}.svg`; link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
+  const exportCollection = async () => {
+    if (exportingCollection) return;
+    setExportingCollection(true);
+    setNotice('');
+    const items: CollectionSvg[] = [];
+    const skipped: string[] = [];
+    for (const doc of documents) {
+      if (doc.options.grid && !doc.gridConfirmed) {
+        skipped.push(`${doc.name}: confirm the grid calibration`);
+        continue;
+      }
+      if (doc.options.imageWidthMm <= 0 && !doc.options.grid) {
+        skipped.push(`${doc.name}: enter a full image width`);
+        continue;
+      }
+      const grid = doc.options.grid ? { quad: doc.options.quad, columns: doc.options.columns, rows: doc.options.rows,
+        colorHint: doc.gridColor ?? undefined } : undefined;
+      const { ignoredColors, ...detection } = doc.appliedDetection;
+      const options: TraceOptions = { ...detection, lassos: doc.lassos, grid, ignoreBorderMarks: doc.ignoreBorderMarks,
+        ignoredColors: ignoredColors.filter(rule => rule.mode === 'exclude').map(rule => rule.color),
+        blendColors: ignoredColors.filter(rule => rule.mode === 'blend').map(rule => rule.color) };
+      try {
+        const svg = await new Promise<string>((resolve, reject) => {
+          let worker: Worker;
+          try { worker = new Worker(new URL('./traceWorker.ts', import.meta.url), { type: 'module' }); }
+          catch (error) { reject(error); return; }
+          worker.onmessage = event => {
+            worker.terminate();
+            if (event.data.error) reject(new Error(event.data.error));
+            else {
+              try { resolve(createSvg(event.data.rings, doc.options)); }
+              catch (error) { reject(error); }
+            }
+          };
+          worker.onerror = event => { worker.terminate(); reject(new Error(event.message || 'Detection failed')); };
+          worker.postMessage({ raster: doc.raster, options });
+        });
+        items.push({ name: doc.name, svg });
+      } catch (error) {
+        skipped.push(`${doc.name}: ${error instanceof Error ? error.message : 'could not trace image'}`);
+      }
+    }
+    try {
+      const blob = await createCollectionZip(items);
+      const url = URL.createObjectURL(blob);
+      const link = window.document.createElement('a');
+      link.href = url; link.download = 'outline-studio-collection.zip'; link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNotice(skipped.length ? `Exported ${items.length} SVG${items.length === 1 ? '' : 's'}; skipped ${skipped.length}: ${skipped.join('; ')}` :
+        `Exported ${items.length} SVG${items.length === 1 ? '' : 's'} in a ZIP archive.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Could not create the collection archive.');
+    } finally {
+      setExportingCollection(false);
+    }
+  };
   const publishTestSvg = async () => {
     if (!result.svg || publishing) return;
     setPublishing(true);
@@ -229,6 +287,7 @@ export function App() {
             {active.lassos.length > 0 && <button class="text-button" onClick={() => update({ lassos: [] })}>Clear lassos ({active.lassos.length})</button>}</div>
           <div class="preview-header"><div><span class="section-kicker">03 / OUTPUT</span><h2>Outline preview</h2></div><div class="output-actions">
             {import.meta.env.DEV && <button hidden data-testid="publish-test-svg" disabled={!result.svg || pendingDetection || publishing} onClick={() => void publishTestSvg()}>{publishing ? 'Publishing…' : 'Publish for testing'}</button>}
+            <button class="button outline" disabled={!documents.length || exportingCollection} onClick={() => void exportCollection()}>{exportingCollection ? 'Creating ZIP…' : 'Export collection'}</button>
             <button class="button primary" disabled={!result.svg || pendingDetection} onClick={exportSvg}>↓ &nbsp; Export SVG</button></div></div>
           <div class="preview-stage">{result.svg ? <SvgPreview key={active.id} svg={result.svg} /> : <div class="preview-placeholder">◇<p>{result.error}</p></div>}</div>
           <p class="preview-caption">Dimensions include half the stroke width as padding. Review scale and shape before fabrication.</p>
