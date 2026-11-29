@@ -4,7 +4,7 @@ import { SvgPreview } from './SvgPreview';
 import { detectGrid } from './grid';
 import { createSvg, type SvgOptions } from './svg';
 import type { Raster, TraceOptions } from './trace';
-import { isSlowDetection, updateDetection, type DetectionSettings } from './detection';
+import { isSlowDetection, sampleImageColor, updateDetection, type DetectionSettings } from './detection';
 import { rotateImage } from './rotate';
 import type { Point, Quad } from './geometry';
 import { TEST_SVG_PATH } from './testSvgPath';
@@ -58,6 +58,8 @@ export function App() {
   const [documents, setDocuments] = useState<Document[]>([]);
   const [activeId, setActiveId] = useState('');
   const [mode, setMode] = useState<'lasso' | 'grid' | 'pan'>('lasso');
+  const [picker, setPicker] = useState<{ documentId: string; index: number | null } | null>(null);
+  const [pickerMessage, setPickerMessage] = useState('');
   const [notice, setNotice] = useState('');
   const [publishing, setPublishing] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -65,6 +67,24 @@ export function App() {
   const update = (patch: Partial<Document>) => setDocuments(docs => docs.map(doc => doc.id === activeId ? { ...doc, ...patch } : doc));
   const changeDetection = (patch: Partial<DetectionSettings>) => {
     if (active) update(updateDetection(active.detection, active.appliedDetection, active.slowDetection, patch));
+  };
+  const startPicking = (index: number | null) => {
+    if (!active) return;
+    setPicker({ documentId: active.id, index });
+    setPickerMessage('');
+  };
+  const pickColor = (point: Point) => {
+    if (!active || !picker || picker.documentId !== active.id) return;
+    const color = sampleImageColor(active.raster, point);
+    if (!color) {
+      setPickerMessage('That pixel is too transparent. Choose a pixel with at least 50% opacity.');
+      return;
+    }
+    const ignoredColors = picker.index === null ? [...active.detection.ignoredColors, color]
+      : active.detection.ignoredColors.map((item, index) => index === picker.index ? color : item);
+    changeDetection({ ignoredColors });
+    setPicker(null);
+    setPickerMessage('');
   };
   const updateOptions = (patch: Partial<SvgOptions>) => {
     if (active) {
@@ -114,10 +134,11 @@ export function App() {
       try { loaded.push(await loadDocument(file)); }
       catch (error) { errors.push(`${file.name}: ${error instanceof Error ? error.message : 'Could not load image.'}`); }
     }
-    if (loaded.length) { setDocuments(docs => [...docs, ...loaded]); setActiveId(loaded[0].id); setMode('lasso'); }
+    if (loaded.length) { setDocuments(docs => [...docs, ...loaded]); setActiveId(loaded[0].id); setMode('lasso'); setPicker(null); }
     setNotice(errors.join(' '));
   };
   const remove = (doc: Document) => {
+    setPicker(null);
     URL.revokeObjectURL(doc.url);
     const remaining = documents.filter(item => item.id !== doc.id);
     setDocuments(remaining);
@@ -147,6 +168,7 @@ export function App() {
   };
   const autoGrid = () => {
     if (!active) return;
+    setPicker(null);
     const found = detectGrid(active.raster);
     if (!found) {
       setNotice('No reliable straight grid found. Drag the four corners to match the grid and enter its dimensions.');
@@ -161,6 +183,7 @@ export function App() {
       rotation: (active.rotation + (direction === 'right' ? 90 : 270)) % 360 });
   };
   const o = active?.options;
+  const pickingColor = !!active && picker?.documentId === active.id;
 
   return <div class="app">
     <header class="topbar"><div class="brand"><div class="brand-icon">◈</div><div><strong>outline<span>studio</span></strong><small>PHOTO TO VECTOR</small></div></div>
@@ -179,18 +202,20 @@ export function App() {
         <aside class="files-panel panel"><div class="panel-heading"><div><span class="section-kicker">01 / COLLECTION</span><h2>Images <span class="count">{documents.length}</span></h2></div>
           <button class="icon-button" onClick={() => inputRef.current?.click()} aria-label="Add images">＋</button></div>
           <div class="file-list">{documents.map((doc, index) => <div class={`file-card ${activeId === doc.id ? 'selected' : ''}`} key={doc.id}>
-            <button class="file-select" onClick={() => { setActiveId(doc.id); setNotice(''); }}><img src={doc.url} alt="" style={{ transform: `rotate(${doc.rotation}deg)` }} /><span><strong>{doc.name}</strong><small>IMAGE {String(index + 1).padStart(2, '0')} · {doc.raster.width} × {doc.raster.height}</small></span></button>
+            <button class="file-select" onClick={() => { setActiveId(doc.id); setPicker(null); setNotice(''); }}><img src={doc.url} alt="" style={{ transform: `rotate(${doc.rotation}deg)` }} /><span><strong>{doc.name}</strong><small>IMAGE {String(index + 1).padStart(2, '0')} · {doc.raster.width} × {doc.raster.height}</small></span></button>
             <button class="remove" onClick={() => remove(doc)} aria-label={`Remove ${doc.name}`}>×</button></div>)}</div>
           <div class="files-foot"><span>◉</span> Processed locally<br /><small>Images stay on this device.</small></div></aside>
         <section class="canvas-panel panel"><div class="panel-heading canvas-heading"><div><span class="section-kicker">02 / EDIT IMAGE</span><h2>Define your outline</h2></div>
-          <div class="tool-group"><button class={mode === 'lasso' ? 'active' : ''} onClick={() => setMode('lasso')}>◌ &nbsp; Lasso</button>
-            <button class={mode === 'grid' ? 'active' : ''} onClick={() => { setMode('grid'); updateOptions({ grid: true }); }}>⊞ &nbsp; Grid</button>
-            <button class={mode === 'pan' ? 'active' : ''} aria-pressed={mode === 'pan'} onClick={() => setMode('pan')}>✋ &nbsp; Pan</button></div></div>
+          <div class="tool-group"><button class={!pickingColor && mode === 'lasso' ? 'active' : ''} onClick={() => { setPicker(null); setMode('lasso'); }}>◌ &nbsp; Lasso</button>
+            <button class={!pickingColor && mode === 'grid' ? 'active' : ''} onClick={() => { setPicker(null); setMode('grid'); updateOptions({ grid: true }); }}>⊞ &nbsp; Grid</button>
+            <button class={!pickingColor && mode === 'pan' ? 'active' : ''} aria-pressed={!pickingColor && mode === 'pan'} onClick={() => { setPicker(null); setMode('pan'); }}>✋ &nbsp; Pan</button></div></div>
           <div class="canvas-meta"><span class="filename">{active.name}</span><span>{active.raster.width} × {active.raster.height} px</span></div>
           <div class="image-controls"><button class="button outline" onClick={() => rotate('left')}>↶ Rotate left</button><button class="button outline" onClick={() => rotate('right')}>↷ Rotate right</button></div>
-          <CanvasEditor key={active.id} raster={active.raster} mode={mode} grid={o!.grid} quad={o!.quad} columns={o!.columns} rows={o!.rows} lassos={active.lassos}
-            onQuad={quad => updateOptions({ quad })} onLasso={points => update({ lassos: [...active.lassos, points] })} />
-          <div class="canvas-help"><span class="help-icon">✳</span><span>{mode === 'lasso' ? 'Draw around each object to focus the trace. Leave empty to use the whole image. Select Pan to move the view.' : mode === 'grid' ? 'Drag the numbered corners to align the virtual grid with your photo. Select Pan to move the view.' : 'Drag anywhere in the image area to pan, or focus the image and use the arrow keys.'}</span>
+          <CanvasEditor key={active.id} raster={active.raster} mode={pickingColor ? 'pick' : mode} grid={o!.grid} quad={o!.quad} columns={o!.columns} rows={o!.rows} lassos={active.lassos}
+            onQuad={quad => updateOptions({ quad })} onLasso={points => update({ lassos: [...active.lassos, points] })}
+            onPickColor={pickColor} onCancelColor={() => setPicker(null)} />
+          <div class="canvas-help"><span class="help-icon">✳</span><span role={pickingColor ? 'status' : undefined}>{pickingColor ? pickerMessage || 'Click a color on the image to ignore it, or press Escape to cancel.' : mode === 'lasso' ? 'Draw around each object to focus the trace. Leave empty to use the whole image. Select Pan to move the view.' : mode === 'grid' ? 'Drag the numbered corners to align the virtual grid with your photo. Select Pan to move the view.' : 'Drag anywhere in the image area to pan, or focus the image and use the arrow keys.'}</span>
+            {pickingColor && <button class="text-button" onClick={() => setPicker(null)}>Cancel color selection</button>}
             {active.lassos.length > 0 && <button class="text-button" onClick={() => update({ lassos: [] })}>Clear lassos ({active.lassos.length})</button>}</div>
           <div class="preview-header"><div><span class="section-kicker">03 / OUTPUT</span><h2>Outline preview</h2></div><div class="output-actions">
             {import.meta.env.DEV && <button hidden data-testid="publish-test-svg" disabled={!result.svg || pendingDetection || publishing} onClick={() => void publishTestSvg()}>{publishing ? 'Publishing…' : 'Publish for testing'}</button>}
@@ -206,10 +231,12 @@ export function App() {
             <details><summary>Advanced color and texture</summary>
               <small>Ignored colors are treated as background, even inside objects. Filling holes can remove real details.</small>
               {active.detection.ignoredColors.map((color, index) => <div class="ignored-color" key={index}>
-                <label class="field"><span>Ignored color {index + 1}</span><input type="color" value={color} onInput={e => changeDetection({ ignoredColors: active.detection.ignoredColors.map((item, i) => i === index ? e.currentTarget.value : item) })} /></label>
-                <button class="text-button" onClick={() => changeDetection({ ignoredColors: active.detection.ignoredColors.filter((_, i) => i !== index) })}>Remove</button>
+                <label class="field"><span>Ignored color {index + 1}</span><input type="color" value={color} onInput={e => { setPicker(null); changeDetection({ ignoredColors: active.detection.ignoredColors.map((item, i) => i === index ? e.currentTarget.value : item) }); }} /><small aria-hidden="true">{color}</small></label>
+                <div class="ignored-color-actions"><button class="text-button" aria-label={`Pick ignored color ${index + 1} from image`} onClick={() => startPicking(index)}>Pick from image</button>
+                  <button class="text-button" aria-label={`Remove ignored color ${index + 1}`} onClick={() => { setPicker(null); changeDetection({ ignoredColors: active.detection.ignoredColors.filter((_, i) => i !== index) }); }}>Remove</button></div>
               </div>)}
-              <button class="button outline wide" onClick={() => changeDetection({ ignoredColors: [...active.detection.ignoredColors, '#808080'] })}>Add ignored color</button>
+              <button class="button outline wide" onClick={() => startPicking(null)}>Add ignored color from image</button>
+              <button class="button outline wide" onClick={() => { setPicker(null); changeDetection({ ignoredColors: [...active.detection.ignoredColors, '#808080'] }); }}>Add ignored color manually</button>
               {active.detection.ignoredColors.length > 0 && <RangeField label="Color tolerance" value={active.detection.colorTolerance} min={0} max={200} onChange={colorTolerance => changeDetection({ colorTolerance })} hint="Larger values ignore more similar colors." />}
               <NumberField label="Fill holes up to" value={active.detection.fillHoleArea} unit="px²" min={0} onChange={fillHoleArea => changeDetection({ fillHoleArea })} />
               <small>Zero leaves all detected holes intact.</small>

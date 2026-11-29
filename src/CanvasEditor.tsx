@@ -3,9 +3,10 @@ import { imagePointFromClient, projectiveMap, validQuad, type Point, type Quad }
 import type { Raster } from './trace';
 
 interface Props {
-  raster: Raster; mode: 'lasso' | 'grid' | 'pan'; grid: boolean; quad: Quad;
+  raster: Raster; mode: 'lasso' | 'grid' | 'pan' | 'pick'; grid: boolean; quad: Quad;
   columns: number; rows: number; lassos: Point[][];
   onQuad: (quad: Quad) => void; onLasso: (points: Point[]) => void;
+  onPickColor: (point: Point) => void; onCancelColor: () => void;
 }
 
 export function CanvasEditor(props: Props) {
@@ -16,6 +17,13 @@ export function CanvasEditor(props: Props) {
   latest.current = props;
   const [view, setView] = useState({ zoom: 1, x: 0, y: 0 });
   const [redraw, setRedraw] = useState(0);
+
+  useEffect(() => {
+    if (props.mode === 'pick' && ref.current) {
+      ref.current.focus({ preventScroll: true });
+      ref.current.scrollIntoView({ block: 'center' });
+    }
+  }, [props.mode]);
 
   useEffect(() => {
     const canvas = ref.current;
@@ -75,7 +83,10 @@ export function CanvasEditor(props: Props) {
     } else {
       if (event.target !== ref.current) return;
       const p = position(event);
-      if (current.mode === 'grid' && current.grid) {
+      if (current.mode === 'pick') {
+        current.onPickColor(p);
+        return;
+      } else if (current.mode === 'grid' && current.grid) {
         const radius = current.raster.width / Math.max(ref.current!.getBoundingClientRect().width, 1) * 20;
         const index = current.quad.findIndex(q => Math.hypot(q.x - p.x, q.y - p.y) <= radius);
         if (index < 0) return;
@@ -132,10 +143,11 @@ export function CanvasEditor(props: Props) {
       <canvas ref={ref} class={`editor-canvas ${props.mode}`}
       style={{ width: `min(100%, ${510 * props.raster.width / props.raster.height}px)`, transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}
       onKeyDown={e => {
+        if (e.key === 'Escape' && props.mode === 'pick') { e.preventDefault(); props.onCancelColor(); return; }
         const movement: Record<string, [number, number]> = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] };
         const delta = movement[e.key];
         if (delta) { e.preventDefault(); setView(current => ({ ...current, x: current.x + delta[0], y: current.y + delta[1] })); }
       }}
-      tabIndex={0} aria-label="Image editor: draw a lasso, drag grid corners, or use arrow keys to pan" /></div>
+      tabIndex={0} aria-label={props.mode === 'pick' ? 'Image editor: click a color to ignore, or press Escape to cancel' : 'Image editor: draw a lasso, drag grid corners, or use arrow keys to pan'} /></div>
   </>;
 }

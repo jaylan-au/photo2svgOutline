@@ -7,22 +7,24 @@ import type { Quad } from './geometry';
 
 const quad: Quad = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }];
 
-function setup(mode: 'pan' | 'lasso' | 'grid') {
+function setup(mode: 'pan' | 'lasso' | 'grid' | 'pick') {
   const context: CanvasRenderingContext2D = Object.assign(Object.create(null), {
     putImageData: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(),
     arc: vi.fn(), fill: vi.fn(), fillText: vi.fn(),
   });
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context);
+  vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {});
   const container = document.createElement('div');
   document.body.appendChild(container);
-  const onLasso = vi.fn(), onQuad = vi.fn();
+  const onLasso = vi.fn(), onQuad = vi.fn(), onPickColor = vi.fn(), onCancelColor = vi.fn();
   act(() => render(<CanvasEditor raster={{ width: 100, height: 100, data: new Uint8ClampedArray(40000) }}
-    mode={mode} grid={mode === 'grid'} quad={quad} columns={1} rows={1} lassos={[]} onLasso={onLasso} onQuad={onQuad} />, container));
+    mode={mode} grid={mode === 'grid' || mode === 'pick'} quad={quad} columns={1} rows={1} lassos={[]}
+    onLasso={onLasso} onQuad={onQuad} onPickColor={onPickColor} onCancelColor={onCancelColor} />, container));
   const stage = container.querySelector('.canvas-stage')!;
   const canvas = container.querySelector('canvas')!;
   stage.setPointerCapture = vi.fn();
   vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 100));
-  return { container, stage, canvas, context, onLasso, onQuad };
+  return { container, stage, canvas, context, onLasso, onQuad, onPickColor, onCancelColor };
 }
 
 function pointer(target: Element, type: string, x: number, y: number) {
@@ -78,4 +80,17 @@ it('still moves a grid corner when pointer capture belongs to the stage', () => 
   pointer(stage, 'pointermove', 10, 15);
   pointer(stage, 'pointerup', 10, 15);
   expect(onQuad).toHaveBeenCalledWith([{ x: 10, y: 15 }, ...quad.slice(1)]);
+});
+
+it('picks the image pixel through a zoomed and panned view without moving grid handles', () => {
+  const { stage, canvas, onPickColor, onQuad, onLasso, onCancelColor } = setup('pick');
+  vi.mocked(canvas.getBoundingClientRect).mockReturnValue(new DOMRect(10, 20, 200, 200));
+  pointer(stage, 'pointerdown', 5, 5);
+  expect(onPickColor).not.toHaveBeenCalled();
+  pointer(canvas, 'pointerdown', 60, 120);
+  expect(onPickColor).toHaveBeenCalledWith({ x: 25, y: 50 });
+  expect(onQuad).not.toHaveBeenCalled();
+  expect(onLasso).not.toHaveBeenCalled();
+  act(() => { canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+  expect(onCancelColor).toHaveBeenCalledOnce();
 });

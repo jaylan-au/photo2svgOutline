@@ -65,6 +65,9 @@ not publish sensitive output on a shared machine.
 - Advanced detection can exclude multiple chosen RGB colors within a shared
   color-distance tolerance and fill enclosed holes up to a specified pixel area.
   Exclusion can remove object pixels and filling can erase genuine holes.
+  Add or replace an ignored color by picking a pixel from the image, or choose
+  it manually. Sampling uses the processed image, not lasso or grid overlays;
+  pixels with alpha below 128 cannot be picked.
 - Detection traces connected foreground regions and their holes. Minimum area
   removes small foreground components; edge cleanup performs a morphological
   opening that can remove fine details. Simplification and optional Catmull-Rom
