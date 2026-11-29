@@ -57,7 +57,7 @@ function RangeField({ label, value, onChange, min, max, step = 1, hint }: {
 export function App() {
   const [documents, setDocuments] = useState<Document[]>([]);
   const [activeId, setActiveId] = useState('');
-  const [mode, setMode] = useState<'lasso' | 'grid'>('lasso');
+  const [mode, setMode] = useState<'lasso' | 'grid' | 'pan'>('lasso');
   const [notice, setNotice] = useState('');
   const [publishing, setPublishing] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -184,12 +184,13 @@ export function App() {
           <div class="files-foot"><span>◉</span> Processed locally<br /><small>Images stay on this device.</small></div></aside>
         <section class="canvas-panel panel"><div class="panel-heading canvas-heading"><div><span class="section-kicker">02 / EDIT IMAGE</span><h2>Define your outline</h2></div>
           <div class="tool-group"><button class={mode === 'lasso' ? 'active' : ''} onClick={() => setMode('lasso')}>◌ &nbsp; Lasso</button>
-            <button class={mode === 'grid' ? 'active' : ''} onClick={() => { setMode('grid'); updateOptions({ grid: true }); }}>⊞ &nbsp; Grid</button></div></div>
+            <button class={mode === 'grid' ? 'active' : ''} onClick={() => { setMode('grid'); updateOptions({ grid: true }); }}>⊞ &nbsp; Grid</button>
+            <button class={mode === 'pan' ? 'active' : ''} onClick={() => setMode('pan')}>✋ &nbsp; Pan</button></div></div>
           <div class="canvas-meta"><span class="filename">{active.name}</span><span>{active.raster.width} × {active.raster.height} px</span></div>
           <div class="image-controls"><button class="button outline" onClick={() => rotate('left')}>↶ Rotate left</button><button class="button outline" onClick={() => rotate('right')}>↷ Rotate right</button></div>
-          <div class="canvas-stage"><CanvasEditor raster={active.raster} mode={mode} grid={o!.grid} quad={o!.quad} columns={o!.columns} rows={o!.rows} lassos={active.lassos}
-            onQuad={quad => updateOptions({ quad })} onLasso={points => update({ lassos: [...active.lassos, points] })} /></div>
-          <div class="canvas-help"><span class="help-icon">✳</span><span>{mode === 'lasso' ? 'Draw around each object to focus the trace. Leave empty to use the whole image.' : 'Drag the numbered corners to align the virtual grid with your photo.'}</span>
+          <CanvasEditor key={active.id} raster={active.raster} mode={mode} grid={o!.grid} quad={o!.quad} columns={o!.columns} rows={o!.rows} lassos={active.lassos}
+            onQuad={quad => updateOptions({ quad })} onLasso={points => update({ lassos: [...active.lassos, points] })} />
+          <div class="canvas-help"><span class="help-icon">✳</span><span>{mode === 'lasso' ? 'Draw around each object to focus the trace. Leave empty to use the whole image.' : mode === 'grid' ? 'Drag the numbered corners to align the virtual grid with your photo.' : 'Drag the image to pan, or focus it and use the arrow keys.'}</span>
             {active.lassos.length > 0 && <button class="text-button" onClick={() => update({ lassos: [] })}>Clear lassos ({active.lassos.length})</button>}</div>
           <div class="preview-header"><div><span class="section-kicker">03 / OUTPUT</span><h2>Outline preview</h2></div><div class="output-actions">
             {import.meta.env.DEV && <button hidden data-testid="publish-test-svg" disabled={!result.svg || pendingDetection || publishing} onClick={() => void publishTestSvg()}>{publishing ? 'Publishing…' : 'Publish for testing'}</button>}

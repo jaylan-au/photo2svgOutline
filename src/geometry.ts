@@ -1,6 +1,11 @@
 export interface Point { x: number; y: number }
 export type Quad = [Point, Point, Point, Point];
 
+export function imagePointFromClient(point: Point, bounds: { left: number; top: number; width: number; height: number }, size: Point): Point {
+  return { x: Math.max(0, Math.min(size.x, (point.x - bounds.left) * size.x / bounds.width)),
+    y: Math.max(0, Math.min(size.y, (point.y - bounds.top) * size.y / bounds.height)) };
+}
+
 export function insidePolygon(point: Point, polygon: Point[]): boolean {
   let inside = false;
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {

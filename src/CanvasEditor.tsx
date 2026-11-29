@@ -1,18 +1,19 @@
-import { useEffect, useRef } from 'preact/hooks';
-import { projectiveMap, validQuad, type Point, type Quad } from './geometry';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { imagePointFromClient, projectiveMap, validQuad, type Point, type Quad } from './geometry';
 import type { Raster } from './trace';
 
 interface Props {
-  raster: Raster; mode: 'lasso' | 'grid'; grid: boolean; quad: Quad;
+  raster: Raster; mode: 'lasso' | 'grid' | 'pan'; grid: boolean; quad: Quad;
   columns: number; rows: number; lassos: Point[][];
   onQuad: (quad: Quad) => void; onLasso: (points: Point[]) => void;
 }
 
 export function CanvasEditor(props: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const gesture = useRef<{ corner?: number; points?: Point[] } | null>(null);
+  const gesture = useRef<{ id: number; corner?: number; points?: Point[]; pan?: { x: number; y: number; startX: number; startY: number } } | null>(null);
   const latest = useRef(props);
   latest.current = props;
+  const [view, setView] = useState({ zoom: 1, x: 0, y: 0 });
 
   useEffect(() => {
     const canvas = ref.current;
@@ -22,7 +23,7 @@ export function CanvasEditor(props: Props) {
     canvas.width = props.raster.width;
     canvas.height = props.raster.height;
     ctx.putImageData(new ImageData(new Uint8ClampedArray(props.raster.data), props.raster.width, props.raster.height), 0, 0);
-    const scale = props.raster.width / Math.max(canvas.clientWidth, 1);
+    const scale = props.raster.width / Math.max(canvas.getBoundingClientRect().width, 1);
     ctx.lineWidth = 2 * scale;
     const drawLasso = (points: Point[]) => {
       if (!points.length) return;
@@ -62,22 +63,29 @@ export function CanvasEditor(props: Props) {
 
   const position = (event: PointerEvent): Point => {
     const canvas = ref.current!, box = canvas.getBoundingClientRect();
-    return { x: Math.max(0, Math.min(canvas.width, (event.clientX - box.left) * canvas.width / box.width)),
-      y: Math.max(0, Math.min(canvas.height, (event.clientY - box.top) * canvas.height / box.height)) };
+    return imagePointFromClient({ x: event.clientX, y: event.clientY }, box, { x: canvas.width, y: canvas.height });
   };
   const down = (event: PointerEvent) => {
+    if (event.button !== 0 || gesture.current) return;
     const p = position(event), current = latest.current;
-    if (current.mode === 'grid' && current.grid) {
-      const radius = current.raster.width / Math.max(ref.current!.clientWidth, 1) * 20;
+    if (current.mode === 'pan') {
+      gesture.current = { id: event.pointerId, pan: { x: event.clientX, y: event.clientY, startX: view.x, startY: view.y } };
+    } else if (current.mode === 'grid' && current.grid) {
+      const radius = current.raster.width / Math.max(ref.current!.getBoundingClientRect().width, 1) * 20;
       const index = current.quad.findIndex(q => Math.hypot(q.x - p.x, q.y - p.y) <= radius);
       if (index < 0) return;
-      gesture.current = { corner: index };
-    } else if (current.mode === 'lasso') gesture.current = { points: [p] };
+      gesture.current = { id: event.pointerId, corner: index };
+    } else if (current.mode === 'lasso') gesture.current = { id: event.pointerId, points: [p] };
     else return;
     ref.current!.setPointerCapture(event.pointerId);
   };
   const move = (event: PointerEvent) => {
-    if (!gesture.current) return;
+    if (!gesture.current || gesture.current.id !== event.pointerId) return;
+    if (gesture.current.pan) {
+      const pan = gesture.current.pan;
+      setView(current => ({ ...current, x: pan.startX + event.clientX - pan.x, y: pan.startY + event.clientY - pan.y }));
+      return;
+    }
     const p = position(event);
     if (gesture.current.corner !== undefined) {
       const quad = [...latest.current.quad] as Quad;
@@ -95,12 +103,29 @@ export function CanvasEditor(props: Props) {
       }
     }
   };
-  const currentScale = () => 2 * latest.current.raster.width / Math.max(ref.current!.clientWidth, 1);
-  const up = () => {
+  const currentScale = () => 2 * latest.current.raster.width / Math.max(ref.current!.getBoundingClientRect().width, 1);
+  const up = (event: PointerEvent, cancelled = false) => {
+    if (gesture.current?.id !== event.pointerId) return;
     const points = gesture.current?.points;
     gesture.current = null;
-    if (points && points.length >= 3) latest.current.onLasso(points);
+    if (!cancelled && points && points.length >= 3) latest.current.onLasso(points);
   };
-  return <canvas ref={ref} class={`editor-canvas ${props.mode}`} style={{ width: `min(100%, ${510 * props.raster.width / props.raster.height}px)` }}
-    onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} aria-label="Image editor: draw a lasso or drag grid corners" />;
+  const zoomBy = (factor: number) => setView(current => ({ ...current, zoom: Math.min(8, Math.max(.5, current.zoom * factor)) }));
+  return <>
+    <div class="image-controls">
+      <button class="button outline" aria-label="Zoom out image" disabled={view.zoom <= .5} onClick={() => zoomBy(1 / 1.25)}>−</button>
+      <span>{Math.round(view.zoom * 100)}%</span>
+      <button class="button outline" aria-label="Zoom in image" disabled={view.zoom >= 8} onClick={() => zoomBy(1.25)}>+</button>
+      <button class="button outline" onClick={() => setView({ zoom: 1, x: 0, y: 0 })}>Reset image view</button>
+    </div>
+    <div class="canvas-stage"><canvas ref={ref} class={`editor-canvas ${props.mode}`}
+      style={{ width: `min(100%, ${510 * props.raster.width / props.raster.height}px)`, transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}
+      onPointerDown={down} onPointerMove={move} onPointerUp={e => up(e)} onPointerCancel={e => up(e, true)} onLostPointerCapture={e => up(e, true)}
+      onKeyDown={e => {
+        const movement: Record<string, [number, number]> = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] };
+        const delta = movement[e.key];
+        if (delta) { e.preventDefault(); setView(current => ({ ...current, x: current.x + delta[0], y: current.y + delta[1] })); }
+      }}
+      tabIndex={0} aria-label="Image editor: draw a lasso, drag grid corners, or use arrow keys to pan" /></div>
+  </>;
 }

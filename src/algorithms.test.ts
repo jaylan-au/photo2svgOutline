@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { imageToPlane, insidePolygon, projectiveMap, simplifyClosed, validQuad, type Point, type Quad } from './geometry';
+import { imagePointFromClient, imageToPlane, insidePolygon, projectiveMap, simplifyClosed, validQuad, type Point, type Quad } from './geometry';
 import { detectGrid } from './grid';
 import { createSvg, type SvgOptions } from './svg';
 import { traceImage, type Raster } from './trace';
@@ -105,6 +105,11 @@ describe('tracing', () => {
 });
 
 describe('calibration', () => {
+  it('maps pointer coordinates through a zoomed and panned image view', () => {
+    const bounds = { left: -40, top: 30, width: 400, height: 200 };
+    expect(imagePointFromClient({ x: 60, y: 80 }, bounds, { x: 200, y: 100 })).toEqual({ x: 50, y: 25 });
+    expect(imagePointFromClient({ x: -80, y: 300 }, bounds, { x: 200, y: 100 })).toEqual({ x: 0, y: 100 });
+  });
   it('maps a perspective quadrilateral to the specified millimeter rectangle', () => {
     const quad: Quad = [{ x: 20, y: 10 }, { x: 90, y: 20 }, { x: 80, y: 90 }, { x: 10, y: 80 }];
     const map = imageToPlane(quad, 40, 30), expected = [[0, 0], [40, 0], [40, 30], [0, 30]];

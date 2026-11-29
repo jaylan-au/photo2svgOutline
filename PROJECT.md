@@ -55,6 +55,9 @@ not publish sensitive output on a shared machine.
 - Rotate left or right turns the image and exported outline in 90-degree
   increments. Lassos and confirmed grid calibration rotate with the image;
   the assumed full-image width is adjusted to preserve the same pixel scale.
+- Image zoom and pan only change the editor view, not the trace or export.
+  Select Pan and drag, or focus the image and use arrow keys; reset restores
+  the fitted view.
 - For opaque images, the most common border color is treated as background.
   For images with mostly transparent borders, opacity defines the foreground.
   Sensitivity controls color distance; a freehand lasso restricts detection to

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added zoom, pan and reset controls to the input image editor.
 - Enlarged the outline preview to match the image editor.
 - Added left and right image rotation, retaining lasso and grid alignment.
 - Moved tracing to a background worker with progress feedback and an Apply
