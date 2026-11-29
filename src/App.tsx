@@ -1,0 +1,212 @@
+import { useMemo, useRef, useState } from 'preact/hooks';
+import { CanvasEditor } from './CanvasEditor';
+import { SvgPreview } from './SvgPreview';
+import { detectGrid } from './grid';
+import { createSvg, type SvgOptions } from './svg';
+import { traceImage, type Raster } from './trace';
+import type { Point, Quad } from './geometry';
+import { TEST_SVG_PATH } from './testSvgPath';
+
+interface Document {
+  id: string; name: string; url: string; raster: Raster;
+  sensitivity: number; minArea: number; cleanup: number; lassos: Point[][]; gridConfirmed: boolean; flatObject: boolean; ignoreBorderMarks: boolean;
+  options: SvgOptions;
+}
+
+async function loadDocument(file: File): Promise<Document> {
+  if (!file.type.startsWith('image/')) throw new Error(`${file.name}: select an image file.`);
+  const bitmap = await createImageBitmap(file);
+  try {
+    const scale = Math.min(1, 2400 / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale)), height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = window.document.createElement('canvas');
+    canvas.width = width; canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas is unavailable in this browser.');
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    const data = ctx.getImageData(0, 0, width, height).data;
+    const quad: Quad = [{ x: width * .1, y: height * .1 }, { x: width * .9, y: height * .1 }, { x: width * .9, y: height * .9 }, { x: width * .1, y: height * .9 }];
+    return {
+      id: crypto.randomUUID(), name: file.name, url: URL.createObjectURL(file), raster: { width, height, data },
+      sensitivity: 55, minArea: 25, cleanup: 0, lassos: [], gridConfirmed: false, flatObject: false, ignoreBorderMarks: true,
+      options: { width, height, imageWidthMm: 0, grid: false, quad, columns: 10, rows: 10, spacing: 10,
+        tolerance: 1.5, smooth: false, tension: .5, stroke: '#172c35', strokeWidth: .25,
+        dash: 'solid', fill: 'none', hatchColor: '#172c35' },
+    };
+  } finally { bitmap.close(); }
+}
+
+function NumberField({ label, value, onChange, min = 0, step = 1, unit }: {
+  label: string; value: number; onChange: (value: number) => void; min?: number; step?: number; unit?: string;
+}) {
+  return <label class="field"><span>{label}</span><div class="input-unit"><input type="number" min={min} step={step} value={value || ''} onInput={e => onChange(e.currentTarget.valueAsNumber || 0)} />{unit && <span>{unit}</span>}</div></label>;
+}
+
+function RangeField({ label, value, onChange, min, max, step = 1, hint }: {
+  label: string; value: number; onChange: (value: number) => void; min: number; max: number; step?: number; hint?: string;
+}) {
+  return <label class="range-field"><span class="range-label"><span>{label}</span><strong>{value}</strong></span>
+    <input type="range" min={min} max={max} step={step} value={value} onInput={e => onChange(e.currentTarget.valueAsNumber)} />
+    {hint && <small>{hint}</small>}</label>;
+}
+
+export function App() {
+  const [documents, setDocuments] = useState<Document[]>([]);
+  const [activeId, setActiveId] = useState('');
+  const [mode, setMode] = useState<'lasso' | 'grid'>('lasso');
+  const [notice, setNotice] = useState('');
+  const [publishing, setPublishing] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const active = documents.find(doc => doc.id === activeId);
+  const update = (patch: Partial<Document>) => setDocuments(docs => docs.map(doc => doc.id === activeId ? { ...doc, ...patch } : doc));
+  const updateOptions = (patch: Partial<SvgOptions>) => {
+    if (active) {
+      const calibrationChanged = ['grid', 'quad', 'columns', 'rows', 'spacing'].some(key => key in patch && patch[key as keyof SvgOptions] !== active.options[key as keyof SvgOptions]);
+      update({ options: { ...active.options, ...patch }, gridConfirmed: calibrationChanged ? false : active.gridConfirmed });
+    }
+  };
+  const trace = useMemo(() => {
+    if (!active || (active.options.grid && !active.gridConfirmed)) return { rings: [], error: '' };
+    try {
+      const grid = active.options.grid ? { quad: active.options.quad, columns: active.options.columns, rows: active.options.rows } : undefined;
+      return { rings: traceImage(active.raster, {
+        sensitivity: active.sensitivity, minArea: active.minArea, cleanup: active.cleanup, lassos: active.lassos, grid, ignoreBorderMarks: active.ignoreBorderMarks,
+      }), error: '' };
+    } catch (error) { return { rings: [], error: error instanceof Error ? error.message : 'Unable to trace the image.' }; }
+  }, [active?.raster, active?.sensitivity, active?.minArea, active?.cleanup, active?.lassos,
+    active?.options.grid, active?.gridConfirmed, active?.options.quad, active?.options.columns, active?.options.rows, active?.ignoreBorderMarks]);
+  const result = useMemo(() => {
+    if (!active) return { svg: '', error: '' };
+    if (active.options.grid && !active.gridConfirmed) return { svg: '', error: 'Confirm the grid calibration before exporting.' };
+    if (trace.error) return { svg: '', error: trace.error };
+    try { return { svg: createSvg(trace.rings, active.options), error: '' }; }
+    catch (error) { return { svg: '', error: error instanceof Error ? error.message : 'Unable to create SVG.' }; }
+  }, [trace, active?.options, active?.gridConfirmed]);
+
+  const addFiles = async (files: FileList | File[]) => {
+    const loaded: Document[] = [], errors: string[] = [];
+    for (const file of Array.from(files)) {
+      try { loaded.push(await loadDocument(file)); }
+      catch (error) { errors.push(`${file.name}: ${error instanceof Error ? error.message : 'Could not load image.'}`); }
+    }
+    if (loaded.length) { setDocuments(docs => [...docs, ...loaded]); setActiveId(loaded[0].id); setMode('lasso'); }
+    setNotice(errors.join(' '));
+  };
+  const remove = (doc: Document) => {
+    URL.revokeObjectURL(doc.url);
+    const remaining = documents.filter(item => item.id !== doc.id);
+    setDocuments(remaining);
+    if (activeId === doc.id) setActiveId(remaining[0]?.id ?? '');
+  };
+  const exportSvg = () => {
+    if (!active || !result.svg) return;
+    const url = URL.createObjectURL(new Blob([result.svg], { type: 'image/svg+xml' }));
+    const link = window.document.createElement('a');
+    link.href = url; link.download = `${active.name.replace(/\.[^.]+$/, '') || 'outline'}.svg`; link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const publishTestSvg = async () => {
+    if (!result.svg || publishing) return;
+    setPublishing(true);
+    try {
+      const response = await fetch(TEST_SVG_PATH, {
+        method: 'POST',
+        headers: { 'Content-Type': 'image/svg+xml', 'X-Outline-Test-Publish': '1' },
+        body: result.svg,
+      });
+      if (!response.ok) throw new Error(await response.text() || `HTTP ${response.status}`);
+      setNotice(`Current SVG published locally for testing at ${TEST_SVG_PATH}.`);
+    } catch (error) {
+      setNotice(`Could not publish SVG for testing: ${error instanceof Error ? error.message : 'Unknown error.'}`);
+    } finally { setPublishing(false); }
+  };
+  const autoGrid = () => {
+    if (!active) return;
+    const found = detectGrid(active.raster);
+    if (!found) {
+      setNotice('No reliable straight grid found. Drag the four corners to match the grid and enter its dimensions.');
+      updateOptions({ grid: true }); setMode('grid'); return;
+    }
+    updateOptions({ grid: true, ...found }); setMode('grid');
+    setNotice('Grid candidate found. Verify the corners, square count and spacing before using the measurements.');
+  };
+  const o = active?.options;
+
+  return <div class="app">
+    <header class="topbar"><div class="brand"><div class="brand-icon">◈</div><div><strong>outline<span>studio</span></strong><small>PHOTO TO VECTOR</small></div></div>
+      <div class="top-note"><span class="status-dot" /> Your images stay on this device</div>
+      <button class="button secondary top-add" onClick={() => inputRef.current?.click()}><span>＋</span> Add images</button>
+      <input ref={inputRef} type="file" accept="image/*" multiple hidden onChange={e => { if (e.currentTarget.files) void addFiles(e.currentTarget.files); e.currentTarget.value = ''; }} />
+    </header>
+    <main>
+      <div class="page-heading"><div><div class="eyebrow">YOUR WORKSPACE <span>/</span> IMAGE TO OUTLINE</div><h1>Make a little more <em>precise.</em></h1>
+        <p>Turn photos into editable, scaled SVG outlines.</p></div><div class="heading-mark">✳</div></div>
+      {notice && <div class="notice" role="status">{notice}<button onClick={() => setNotice('')} aria-label="Dismiss message">×</button></div>}
+      {!active ? <div class="empty" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); if (e.dataTransfer) void addFiles(e.dataTransfer.files); }}>
+        <div class="empty-icon">⌁</div><h2>Start with an image</h2><p>Drop photos here or browse your files.<br />Each image gets its own workspace.</p>
+        <button class="button primary" onClick={() => inputRef.current?.click()}>＋ &nbsp; Choose images</button><small>PNG, JPG, WEBP and other browser-supported images</small>
+      </div> : <div class="workspace">
+        <aside class="files-panel panel"><div class="panel-heading"><div><span class="section-kicker">01 / COLLECTION</span><h2>Images <span class="count">{documents.length}</span></h2></div>
+          <button class="icon-button" onClick={() => inputRef.current?.click()} aria-label="Add images">＋</button></div>
+          <div class="file-list">{documents.map((doc, index) => <div class={`file-card ${activeId === doc.id ? 'selected' : ''}`} key={doc.id}>
+            <button class="file-select" onClick={() => { setActiveId(doc.id); setNotice(''); }}><img src={doc.url} alt="" /><span><strong>{doc.name}</strong><small>IMAGE {String(index + 1).padStart(2, '0')} · {doc.raster.width} × {doc.raster.height}</small></span></button>
+            <button class="remove" onClick={() => remove(doc)} aria-label={`Remove ${doc.name}`}>×</button></div>)}</div>
+          <div class="files-foot"><span>◉</span> Processed locally<br /><small>Images stay on this device.</small></div></aside>
+        <section class="canvas-panel panel"><div class="panel-heading canvas-heading"><div><span class="section-kicker">02 / EDIT IMAGE</span><h2>Define your outline</h2></div>
+          <div class="tool-group"><button class={mode === 'lasso' ? 'active' : ''} onClick={() => setMode('lasso')}>◌ &nbsp; Lasso</button>
+            <button class={mode === 'grid' ? 'active' : ''} onClick={() => { setMode('grid'); updateOptions({ grid: true }); }}>⊞ &nbsp; Grid</button></div></div>
+          <div class="canvas-meta"><span class="filename">{active.name}</span><span>{active.raster.width} × {active.raster.height} px</span></div>
+          <div class="canvas-stage"><CanvasEditor raster={active.raster} mode={mode} grid={o!.grid} quad={o!.quad} columns={o!.columns} rows={o!.rows} lassos={active.lassos}
+            onQuad={quad => updateOptions({ quad })} onLasso={points => update({ lassos: [...active.lassos, points] })} /></div>
+          <div class="canvas-help"><span class="help-icon">✳</span><span>{mode === 'lasso' ? 'Draw around each object to focus the trace. Leave empty to use the whole image.' : 'Drag the numbered corners to align the virtual grid with your photo.'}</span>
+            {active.lassos.length > 0 && <button class="text-button" onClick={() => update({ lassos: [] })}>Clear lassos ({active.lassos.length})</button>}</div>
+          <div class="preview-header"><div><span class="section-kicker">03 / OUTPUT</span><h2>Outline preview</h2></div><div class="output-actions">
+            {import.meta.env.DEV && <button class="button outline" disabled={!result.svg || publishing} onClick={() => void publishTestSvg()}>{publishing ? 'Publishing…' : 'Publish for testing'}</button>}
+            <button class="button primary" disabled={!result.svg} onClick={exportSvg}>↓ &nbsp; Export SVG</button></div></div>
+          <div class="preview-stage">{result.svg ? <SvgPreview key={active.id} svg={result.svg} /> : <div class="preview-placeholder">◇<p>{result.error}</p></div>}</div>
+          <p class="preview-caption">Dimensions include half the stroke width as padding. Review scale and shape before fabrication.</p>
+        </section>
+        <aside class="settings panel"><div class="panel-heading"><div><span class="section-kicker">04 / FINE TUNE</span><h2>Trace settings</h2></div><span class="sliders-icon">☷</span></div>
+          <div class="setting-section"><div class="setting-title"><span>01</span> Object detection</div><p>Isolate objects against a mostly solid background.</p>
+            <RangeField label="Sensitivity" value={active.sensitivity} min={0} max={100} onChange={sensitivity => update({ sensitivity })} hint="Higher values detect subtler color differences." />
+            <RangeField label="Minimum object area" value={active.minArea} min={1} max={500} onChange={minArea => update({ minArea })} hint="Remove specks smaller than this area (pixels²)." />
+            <RangeField label="Edge cleanup" value={active.cleanup} min={0} max={3} onChange={cleanup => update({ cleanup })} hint="Remove thin protrusions; may also remove fine features." />
+          </div>
+          <div class="setting-section"><div class="setting-title"><span>02</span> Scale & perspective</div>
+            <label class="check"><input type="checkbox" checked={active.flatObject} onChange={e => update({ flatObject: e.currentTarget.checked })} /> Object is flat and lies in the reference plane</label>
+            {!active.flatObject && <small>Measurements assume the object lies in the reference plane. Raised or curved objects can have inaccurate dimensions.</small>}
+            <label class="check"><input type="checkbox" checked={o!.grid} onChange={e => updateOptions({ grid: e.currentTarget.checked })} /> Image contains a grid</label>
+            {!o!.grid ? <><NumberField label="Known full image width" value={o!.imageWidthMm} unit="mm" min={0.01} step={1} onChange={imageWidthMm => updateOptions({ imageWidthMm })} />
+              <small>Enter the real-world width represented by the entire image. No perspective correction is applied.</small></> : <>
+              <button class="button outline wide" onClick={autoGrid}>✧ &nbsp; Detect grid automatically</button>
+              <div class="field-grid"><NumberField label="Grid spacing" value={o!.spacing} unit="mm" min={0.01} step={0.1} onChange={spacing => updateOptions({ spacing })} />
+                <NumberField label="Columns" value={o!.columns} min={1} onChange={columns => updateOptions({ columns })} />
+                <NumberField label="Rows" value={o!.rows} min={1} onChange={rows => updateOptions({ rows })} /></div>
+              <small>Enter the real-world size of one grid square. Detection finds the grid lines, not their physical spacing.</small>
+              <small>Set the number of grid squares between the four corner handles. Verify before confirming. Thin details resembling the grid may be lost, and grid artifacts can remain.</small>
+              <label class="check"><input type="checkbox" checked={active.ignoreBorderMarks} onChange={e => update({ ignoreBorderMarks: e.currentTarget.checked })} /> Ignore small marks near image edges</label>
+              <small>Disable or draw a lasso to avoid filtering small objects near the edge.</small>
+              <button class="button outline wide" onClick={() => update({ gridConfirmed: true })}>{active.gridConfirmed ? '✓ Grid calibration confirmed' : 'Confirm grid calibration'}</button>
+              <small>Adjusting the handles, spacing or counts requires confirmation again.</small></>}
+          </div>
+          <div class="setting-section"><div class="setting-title"><span>03</span> Path geometry</div>
+            <label class="field"><span>Path type</span><select value={o!.smooth ? 'curves' : 'lines'} onChange={e => updateOptions({ smooth: e.currentTarget.value === 'curves' })}><option value="lines">Straight lines</option><option value="curves">Catmull-Rom curves</option></select></label>
+            <RangeField label="Simplification" value={o!.tolerance} min={0} max={10} step={0.5} onChange={tolerance => updateOptions({ tolerance })} hint="Higher values use fewer points." />
+            {o!.smooth && <RangeField label="Curve tension" value={o!.tension} min={0} max={1} step={0.1} onChange={tension => updateOptions({ tension })} />}
+          </div>
+          <div class="setting-section"><div class="setting-title"><span>04</span> SVG styling</div>
+            <div class="field-grid two"><label class="field"><span>Line color</span><input type="color" value={o!.stroke} onInput={e => updateOptions({ stroke: e.currentTarget.value })} /></label>
+              <NumberField label="Line width" value={o!.strokeWidth} unit="mm" min={0.01} step={0.05} onChange={strokeWidth => updateOptions({ strokeWidth })} /></div>
+            <label class="field"><span>Line pattern</span><select value={o!.dash} onChange={e => updateOptions({ dash: e.currentTarget.value })}><option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option></select></label>
+            <label class="field"><span>Fill</span><select value={o!.fill} onChange={e => updateOptions({ fill: e.currentTarget.value })}><option value="none">None</option><option value="#d8e8e4">Solid light teal</option><option value={o!.hatchColor}>Solid chosen color</option><option value="hatch">Diagonal hatch</option><option value="cross">Cross hatch</option><option value="horizontal">Horizontal hatch</option><option value="dots">Stipple</option></select></label>
+            <label class="field"><span>Fill / hatch color</span><input type="color" value={o!.hatchColor} onInput={e => {
+              const hatchColor = e.currentTarget.value;
+              updateOptions({ hatchColor, fill: o!.fill === o!.hatchColor ? hatchColor : o!.fill });
+            }} /></label>
+          </div>
+        </aside>
+      </div>}
+      <footer><span>OUTLINE STUDIO <b>✳</b> BUILT FOR MAKING</span><span>Careful traces start with a clear photo.</span></footer>
+    </main>
+  </div>;
+}

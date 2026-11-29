@@ -1,0 +1,25 @@
+# Release notes
+
+## Unreleased
+
+- Added pan, zoom and reset controls to the SVG preview, and increased the
+  maximum processed image dimension from 1200 to 2400 pixels.
+- Improved automatic detection of rotated and perspective grids, added
+  grid-aware outline extraction and a flat-object measurement hint.
+- Clarified that the user supplies physical grid spacing, which defaults to 10 mm.
+- Added an optional filter for small marks near image edges in grid mode.
+- Added synthetic light/dark grid tests and optional regression checks for the
+  supplied photographs; fixed oversized SVG previews.
+- Added an opt-in, development-only endpoint for retrieving the latest
+  explicitly published SVG when browser downloads are inaccessible to tests.
+
+## 0.1.0 — initial workspace
+
+- Added independent image workspaces, lasso hints, silhouette and hole tracing,
+  sensitivity and cleanup controls, and line or Catmull-Rom output.
+- Added manual four-corner projective grid calibration and conservative
+  front-facing automatic grid detection, explicit calibration confirmation,
+  plus a known-image-width scale.
+- Added line styling, solid and engineering hatch fills, SVG preview and export.
+- Added a synthetic algorithm test suite. See PROJECT.md for measurement
+  assumptions and explicitly deferred features.

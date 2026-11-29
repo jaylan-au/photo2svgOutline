@@ -1,0 +1,227 @@
+import { insidePolygon, projectiveMap, validQuad, type Point, type Quad } from './geometry';
+
+export interface Raster { width: number; height: number; data: Uint8ClampedArray }
+export interface TraceOptions {
+  sensitivity: number; minArea: number; cleanup: number; lassos: Point[][];
+  ignoreBorderMarks?: boolean;
+  grid?: { quad: Quad; columns: number; rows: number };
+}
+
+type Color = { r: number; g: number; b: number };
+
+// Probe narrow high-contrast ridges near the calibrated grid lines. Voting
+// across many cells avoids treating an occasional object edge as grid color.
+function gridLineColor(image: Raster, grid: NonNullable<TraceOptions['grid']>, base: Color): Color | undefined {
+  if (!validQuad(grid.quad) || ![grid.columns, grid.rows].every(n => Number.isInteger(n) && n > 0 && n <= 100)) {
+    throw new Error('Grid corners and square counts must be valid before tracing.');
+  }
+  const project = projectiveMap([{ x: 0, y: 0 }, { x: grid.columns, y: 0 },
+    { x: grid.columns, y: grid.rows }, { x: 0, y: grid.rows }], grid.quad);
+  const bins = new Map<string, { r: number; g: number; b: number; count: number }>();
+  const pixel = (x: number, y: number): Color | undefined => {
+    const xx = Math.round(x), yy = Math.round(y);
+    if (xx < 0 || xx >= image.width || yy < 0 || yy >= image.height) return;
+    const i = (yy * image.width + xx) * 4;
+    if (image.data[i + 3] < 128) return;
+    return { r: image.data[i], g: image.data[i + 1], b: image.data[i + 2] };
+  };
+  for (const vertical of [true, false]) {
+    const lines = vertical ? grid.columns : grid.rows, cells = vertical ? grid.rows : grid.columns;
+    const lineStep = Math.max(1, Math.ceil(lines / 40)), cellStep = Math.max(1, Math.ceil(cells / 30));
+    for (let line = 0; line <= lines; line += lineStep) for (let cell = 0; cell < cells; cell += cellStep) {
+      const u = vertical ? line : cell + .5, v = vertical ? cell + .5 : line;
+      const p = project({ x: u, y: v }), q = project({ x: u + (vertical ? .1 : 0), y: v + (vertical ? 0 : .1) });
+      const length = Math.hypot(q.x - p.x, q.y - p.y);
+      if (!Number.isFinite(length) || length < .1) continue;
+      const nx = (q.x - p.x) / length, ny = (q.y - p.y) / length;
+      const radius = Math.min(10, Math.max(2, Math.ceil(length * 2.5)));
+      let strongest = 45, chosen: Color | undefined;
+      for (let offset = -radius; offset <= radius; offset++) {
+        const x = p.x + nx * offset, y = p.y + ny * offset;
+        const c = pixel(x, y), a = pixel(x - nx * 2.5, y - ny * 2.5), b = pixel(x + nx * 2.5, y + ny * 2.5);
+        if (!c || !a || !b) continue;
+        const contrast = Math.hypot(2 * c.r - a.r - b.r, 2 * c.g - a.g - b.g, 2 * c.b - a.b - b.b);
+        if (contrast > strongest) { strongest = contrast; chosen = c; }
+      }
+      if (!chosen || Math.hypot(chosen.r - base.r, chosen.g - base.g, chosen.b - base.b) < 35) continue;
+      const key = `${chosen.r >> 5},${chosen.g >> 5},${chosen.b >> 5}`;
+      const bin = bins.get(key) ?? { r: 0, g: 0, b: 0, count: 0 };
+      bin.r += chosen.r; bin.g += chosen.g; bin.b += chosen.b; bin.count++;
+      bins.set(key, bin);
+    }
+  }
+  const best = [...bins.values()].filter(bin => bin.count >= 3).sort((a, b) => b.count - a.count)[0];
+  return best && { r: best.r / best.count, g: best.g / best.count, b: best.b / best.count };
+}
+
+export function traceImage(image: Raster, options: TraceOptions): Point[][] {
+  const { width, height, data } = image;
+  const bins = new Map<string, { count: number; r: number; g: number; b: number }>();
+  const sample = (x: number, y: number) => {
+    const i = (y * width + x) * 4;
+    if (data[i + 3] < 128) return;
+    const key = `${data[i] >> 5},${data[i + 1] >> 5},${data[i + 2] >> 5}`;
+    const bin = bins.get(key) ?? { count: 0, r: 0, g: 0, b: 0 };
+    bin.count++; bin.r += data[i]; bin.g += data[i + 1]; bin.b += data[i + 2];
+    bins.set(key, bin);
+  };
+  for (let x = 0; x < width; x++) { sample(x, 0); sample(x, height - 1); }
+  for (let y = 1; y < height - 1; y++) { sample(0, y); sample(width - 1, y); }
+  let transparentBorder = 0, borderSamples = 0;
+  for (let x = 0; x < width; x++) {
+    transparentBorder += Number(data[x * 4 + 3] < 128) + Number(data[((height - 1) * width + x) * 4 + 3] < 128);
+    borderSamples += 2;
+  }
+  for (let y = 1; y < height - 1; y++) {
+    transparentBorder += Number(data[y * width * 4 + 3] < 128) + Number(data[(y * width + width - 1) * 4 + 3] < 128);
+    borderSamples += 2;
+  }
+  const hasTransparency = transparentBorder > borderSamples / 2;
+  if (options.grid && hasTransparency) throw new Error('Grid removal is not supported on images with a mostly transparent border.');
+  const background = [...bins.values()].sort((a, b) => b.count - a.count)[0];
+  const colors = [...bins.values()].filter(bin => bin.count >= 2).map(bin => ({
+    r: bin.r / bin.count, g: bin.g / bin.count, b: bin.b / bin.count, count: bin.count,
+  }));
+  const base = background && { r: background.r / background.count, g: background.g / background.count, b: background.b / background.count };
+  const distanceTo = (a: { r: number; g: number; b: number }, b: { r: number; g: number; b: number }) => Math.hypot(a.r - b.r, a.g - b.g, a.b - b.b);
+  const borderLine = base && colors.reduce<(typeof colors)[number] | undefined>((best, color) =>
+    !best || color.count * distanceTo(color, base) ** 2 > best.count * distanceTo(best, base) ** 2 ? color : best, undefined);
+  const line = options.grid && base ? gridLineColor(image, options.grid, base) ?? borderLine : undefined;
+  if (options.grid && base && (!line || distanceTo(line, base) < 35)) throw new Error('Could not distinguish the grid from the background. Adjust the grid calibration or use an image without a grid.');
+  const palette = options.grid && base && line ? colors.filter(color => {
+    const r = line.r - base.r, g = line.g - base.g, b = line.b - base.b;
+    const length = r * r + g * g + b * b;
+    const t = length ? Math.max(0, Math.min(1, ((color.r - base.r) * r + (color.g - base.g) * g + (color.b - base.b) * b) / length)) : 0;
+    return distanceTo(color, { r: base.r + t * r, g: base.g + t * g, b: base.b + t * b }) < 35;
+  }) : [];
+  const mask = new Uint8Array(width * height);
+  const rawMask = options.grid && !hasTransparency ? new Uint8Array(width * height) : undefined;
+  const threshold = 150 - options.sensitivity * 1.35;
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const i = (y * width + x) * 4;
+    const inHint = options.lassos.length === 0 || options.lassos.some(p => insidePolygon({ x: x + 0.5, y: y + 0.5 }, p));
+    if (!inHint || data[i + 3] < 128) continue;
+    let distance = background ? Math.hypot(data[i] - background.r / background.count, data[i + 1] - background.g / background.count, data[i + 2] - background.b / background.count) : 0;
+    if (rawMask) rawMask[y * width + x] = distance > threshold ? 1 : 0;
+    if (palette.length && base && line) {
+      const r = line.r - base.r, g = line.g - base.g, b = line.b - base.b, length = r * r + g * g + b * b;
+      const t = length ? Math.max(0, Math.min(1, ((data[i] - base.r) * r + (data[i + 1] - base.g) * g + (data[i + 2] - base.b) * b) / length)) : 0;
+      distance = Math.min(distance, Math.hypot(data[i] - base.r - t * r, data[i + 1] - base.g - t * g, data[i + 2] - base.b - t * b));
+    }
+    if (palette.length) for (const color of palette) {
+      distance = Math.min(distance, Math.hypot(data[i] - color.r, data[i + 1] - color.g, data[i + 2] - color.b));
+      if (distance <= threshold) break;
+    }
+    mask[y * width + x] = hasTransparency || distance > threshold ? 1 : 0;
+  }
+  if (rawMask) {
+    // Restore broad objects that resemble grid colors; thin indistinguishable
+    // marks cannot safely be separated from the grid without a better hint.
+    let cores: Uint8Array = rawMask;
+    for (let i = 0; i < 3; i++) cores = morph(cores, width, height, false);
+    for (let i = 0; i < 3; i++) cores = morph(cores, width, height, true);
+    const minCore = Math.max(options.minArea, 100, Math.round(width * height * .0005));
+    const hasDistinctForeground = mask.reduce((sum, pixel) => sum + pixel, 0) >= minCore;
+    forEachComponent(cores, width, height, (pixels, touchesBorder) => {
+      if (touchesBorder || pixels.length < minCore) return;
+      const overlap = pixels.reduce((sum, i) => sum + mask[i], 0);
+      if (!hasDistinctForeground || options.lassos.length || overlap >= Math.max(25, pixels.length * .1)) {
+        for (const i of pixels) mask[i] = 1;
+      }
+    });
+  }
+  let cleaned: Uint8Array = mask;
+  for (let i = 0; i < options.cleanup; i++) cleaned = morph(cleaned, width, height, false);
+  for (let i = 0; i < options.cleanup; i++) cleaned = morph(cleaned, width, height, true);
+  removeSmallComponents(cleaned, width, height, options.minArea);
+  if (options.grid && options.ignoreBorderMarks && !options.lassos.length) {
+    const margin = Math.ceil(Math.min(width, height) * .04);
+    const maxArea = Math.max(options.minArea, 100, Math.round(width * height * .0005));
+    forEachComponent(cleaned, width, height, pixels => {
+      if (pixels.length >= maxArea) return;
+      if (pixels.some(i => i % width < margin || i % width >= width - margin ||
+        Math.floor(i / width) < margin || Math.floor(i / width) >= height - margin)) {
+        for (const i of pixels) cleaned[i] = 0;
+      }
+    });
+  }
+  return contours(cleaned, width, height);
+}
+
+function morph(mask: Uint8Array, width: number, height: number, dilate: boolean): Uint8Array {
+  const result = new Uint8Array(mask.length);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    let value = !dilate;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const xx = x + dx, yy = y + dy;
+      const set = xx >= 0 && xx < width && yy >= 0 && yy < height && mask[yy * width + xx] === 1;
+      value = dilate ? value || set : value && set;
+    }
+    result[y * width + x] = value ? 1 : 0;
+  }
+  return result;
+}
+
+function forEachComponent(mask: Uint8Array, width: number, height: number, visit: (pixels: number[], touchesBorder: boolean) => void): void {
+  const visited = new Uint8Array(mask.length);
+  for (let start = 0; start < mask.length; start++) {
+    if (!mask[start] || visited[start]) continue;
+    const queue = [start]; visited[start] = 1;
+    let touchesBorder = false;
+    for (let i = 0; i < queue.length; i++) {
+      const pos = queue[i], x = pos % width, y = Math.floor(pos / width);
+      if (x === 0 || y === 0 || x === width - 1 || y === height - 1) touchesBorder = true;
+      for (const [xx, yy] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) {
+        const next = yy * width + xx;
+        if (xx >= 0 && xx < width && yy >= 0 && yy < height && mask[next] && !visited[next]) {
+          visited[next] = 1; queue.push(next);
+        }
+      }
+    }
+    visit(queue, touchesBorder);
+  }
+}
+
+function removeSmallComponents(mask: Uint8Array, width: number, height: number, minArea: number): void {
+  forEachComponent(mask, width, height, pixels => {
+    if (pixels.length < minArea) for (const pos of pixels) mask[pos] = 0;
+  });
+}
+
+// Follow directed pixel edges, keeping foreground on the right. At diagonal
+// contacts the rightmost turn keeps separate components and hole rings apart.
+export function contours(mask: Uint8Array, width: number, height: number): Point[][] {
+  type Edge = { x: number; y: number; direction: number; used: boolean };
+  const edges: Edge[] = [], starts = new Map<string, number[]>();
+  const add = (x: number, y: number, direction: number) => {
+    const index = edges.push({ x, y, direction, used: false }) - 1;
+    const key = `${x},${y}`, list = starts.get(key) ?? [];
+    list.push(index); starts.set(key, list);
+  };
+  const isSet = (x: number, y: number) => x >= 0 && x < width && y >= 0 && y < height && mask[y * width + x];
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    if (!isSet(x, y)) continue;
+    if (!isSet(x, y - 1)) add(x, y, 0);
+    if (!isSet(x + 1, y)) add(x + 1, y, 1);
+    if (!isSet(x, y + 1)) add(x + 1, y + 1, 2);
+    if (!isSet(x - 1, y)) add(x, y + 1, 3);
+  }
+  const delta = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+  const rings: Point[][] = [];
+  for (const first of edges) {
+    if (first.used) continue;
+    const ring: Point[] = [];
+    let edge = first;
+    while (!edge.used) {
+      edge.used = true; ring.push({ x: edge.x, y: edge.y });
+      const [dx, dy] = delta[edge.direction], x = edge.x + dx, y = edge.y + dy;
+      if (x === first.x && y === first.y) break;
+      const candidates = (starts.get(`${x},${y}`) ?? []).map(i => edges[i]).filter(e => !e.used);
+      candidates.sort((a, b) => ((a.direction - edge.direction + 3) % 4) - ((b.direction - edge.direction + 3) % 4));
+      if (!candidates.length) break;
+      edge = candidates[0];
+    }
+    if (ring.length >= 4) rings.push(ring);
+  }
+  return rings;
+}

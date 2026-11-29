@@ -1,0 +1,141 @@
+import { describe, expect, it } from 'vitest';
+import { imageToPlane, insidePolygon, projectiveMap, simplifyClosed, validQuad, type Point, type Quad } from './geometry';
+import { detectGrid } from './grid';
+import { createSvg, type SvgOptions } from './svg';
+import { traceImage, type Raster } from './trace';
+
+function raster(width: number, height: number, pixel: (x: number, y: number) => number): Raster {
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const color = pixel(x, y), i = (y * width + x) * 4;
+    data[i] = data[i + 1] = data[i + 2] = color; data[i + 3] = 255;
+  }
+  return { width, height, data };
+}
+const trace = (image: Raster, lassos: Point[][] = []) => traceImage(image, { sensitivity: 55, minArea: 2, cleanup: 0, lassos });
+const options: SvgOptions = { width: 10, height: 10, imageWidthMm: 100, grid: false,
+  quad: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }],
+  columns: 10, rows: 10, spacing: 1, tolerance: 0, smooth: false, tension: .5,
+  stroke: '#000000', strokeWidth: 1, dash: 'solid', fill: 'none', hatchColor: '#000000' };
+
+describe('tracing', () => {
+  it('finds the exterior and an interior hole in a solid-background image', () => {
+    const image = raster(12, 12, (x, y) => x >= 2 && x < 10 && y >= 2 && y < 10 && !(x >= 4 && x < 7 && y >= 4 && y < 7) ? 0 : 255);
+    const rings = trace(image);
+    expect(rings).toHaveLength(2);
+    expect(rings.map(r => r.length).sort((a, b) => a - b)).toEqual([12, 32]);
+  });
+  it('uses multiple lassos as a union and excludes objects outside them', () => {
+    const image = raster(20, 10, (x, y) => y >= 2 && y < 6 && [2, 8, 14].some(start => x >= start && x < start + 3) ? 0 : 255);
+    const rectangle = (x: number): Point[] => [{ x, y: 1 }, { x: x + 4, y: 1 }, { x: x + 4, y: 7 }, { x, y: 7 }];
+    expect(trace(image, [rectangle(1), rectangle(13)])).toHaveLength(2);
+  });
+  it('uses alpha for images with transparent backgrounds', () => {
+    const image = raster(10, 10, () => 255);
+    for (let y = 0; y < 10; y++) for (let x = 0; x < 10; x++) image.data[(y * 10 + x) * 4 + 3] = x >= 2 && x < 8 && y >= 2 && y < 8 ? 255 : 0;
+    expect(trace(image)).toHaveLength(1);
+    expect(() => traceImage(image, { sensitivity: 55, minArea: 2, cleanup: 0, lassos: [], grid: { quad: options.quad, columns: 10, rows: 10 } })).toThrow(/transparent border/);
+  });
+  it('preserves rectangular corners when a ring starts halfway along an edge', () => {
+    const image = raster(12, 12, (x, y) => x >= 2 && x < 10 && y >= 2 && y < 10 && !(x >= 4 && x < 7 && y >= 4 && y < 7) ? 0 : 255);
+    const hole = trace(image)[1];
+    expect(simplifyClosed(hole, 1.5)).toEqual(expect.arrayContaining([{ x: 4, y: 4 }, { x: 7, y: 4 }, { x: 7, y: 7 }, { x: 4, y: 7 }]));
+  });
+  it.each([
+    { background: 0, line: 255, object: 160 },
+    { background: 255, line: 0, object: 90 },
+    { background: 0, line: 255, object: 255 },
+  ])('removes a partial grid and keeps an object and its hole for $background/$line', ({ background, line, object }) => {
+    const grid = { quad: [{ x: 20, y: 20 }, { x: 140, y: 20 }, { x: 140, y: 120 }, { x: 20, y: 120 }] as Quad, columns: 6, rows: 5 };
+    const image = raster(160, 140, (x, y) => {
+      const onGrid = x >= 20 && x <= 140 && y >= 20 && y <= 120 && ((x - 20) % 20 === 0 || (y - 20) % 20 === 0);
+      const inObject = x >= 46 && x < 114 && y >= 42 && y < 102;
+      const hole = x >= 70 && x < 86 && y >= 64 && y < 80;
+      return inObject && !hole ? object : onGrid ? line : background;
+    });
+    const rings = traceImage(image, { sensitivity: 55, minArea: 25, cleanup: 0, lassos: [], grid });
+    expect(rings).toHaveLength(2);
+    expect(insidePolygon({ x: 55, y: 50 }, rings[0])).toBe(true);
+    expect(insidePolygon({ x: 10, y: 10 }, rings[0])).toBe(false);
+    expect(insidePolygon({ x: 78, y: 72 }, rings[1])).toBe(true);
+    expect(Math.min(...rings[0].map(p => p.x))).toBeGreaterThanOrEqual(42);
+    expect(Math.max(...rings[0].map(p => p.x))).toBeLessThanOrEqual(118);
+  });
+  it('reports an indistinguishable grid instead of silently tracing it', () => {
+    const image = raster(100, 100, () => 255);
+    expect(() => traceImage(image, { sensitivity: 55, minArea: 25, cleanup: 0, lassos: [],
+      grid: { quad: options.quad, columns: 4, rows: 4 } })).toThrow(/distinguish the grid/);
+  });
+  it('lets users retain small edge objects when filtering border marks', () => {
+    const grid = { quad: [{ x: 20, y: 20 }, { x: 140, y: 20 }, { x: 140, y: 120 }, { x: 20, y: 120 }] as Quad, columns: 6, rows: 5 };
+    const image = raster(160, 140, (x, y) => x >= 20 && x <= 140 && y >= 20 && y <= 120 && ((x - 20) % 20 === 0 || (y - 20) % 20 === 0) ? 255 : 0);
+    for (let y = 50; y < 58; y++) for (let x = 2; x < 9; x++) {
+      const i = (y * image.width + x) * 4;
+      image.data[i] = 255; image.data[i + 1] = 0; image.data[i + 2] = 0;
+    }
+    const settings = { sensitivity: 55, minArea: 25, cleanup: 0, lassos: [], grid };
+    expect(traceImage(image, { ...settings, ignoreBorderMarks: true })).toHaveLength(0);
+    expect(traceImage(image, { ...settings, ignoreBorderMarks: false })).toHaveLength(1);
+    expect(traceImage(image, { ...settings, ignoreBorderMarks: true,
+      lassos: [[{ x: 0, y: 45 }, { x: 15, y: 45 }, { x: 15, y: 65 }, { x: 0, y: 65 }]] })).toHaveLength(1);
+  });
+});
+
+describe('calibration', () => {
+  it('maps a perspective quadrilateral to the specified millimeter rectangle', () => {
+    const quad: Quad = [{ x: 20, y: 10 }, { x: 90, y: 20 }, { x: 80, y: 90 }, { x: 10, y: 80 }];
+    const map = imageToPlane(quad, 40, 30), expected = [[0, 0], [40, 0], [40, 30], [0, 30]];
+    quad.forEach((point, i) => { expect(map(point).x).toBeCloseTo(expected[i][0]); expect(map(point).y).toBeCloseTo(expected[i][1]); });
+    expect(validQuad(quad)).toBe(true);
+    expect(validQuad([quad[0], quad[2], quad[1], quad[3]])).toBe(false);
+  });
+  it('detects a clean axis-aligned grid but rejects a blank image', () => {
+    const grid = raster(100, 100, (x, y) => (x >= 10 && x <= 90 && (x - 10) % 20 === 0) || (y >= 10 && y <= 90 && (y - 10) % 20 === 0) ? 0 : 255);
+    const detected = detectGrid(grid);
+    expect(detected?.columns).toBe(4);
+    expect(detected?.rows).toBe(4);
+    expect(detectGrid(raster(100, 100, () => 255))).toBeNull();
+  });
+  it('detects a perspective grid despite an occluding object', () => {
+    const quad: Quad = [{ x: 25, y: 25 }, { x: 210, y: 35 }, { x: 220, y: 180 }, { x: 10, y: 170 }];
+    const toPlane = imageToPlane(quad, 8, 6);
+    const image = raster(240, 200, (x, y) => {
+      const p = toPlane({ x, y });
+      if (x > 80 && x < 150 && y > 70 && y < 130) return 120;
+      return p.x >= 0 && p.x <= 8 && p.y >= 0 && p.y <= 6 &&
+        (Math.abs(p.x - Math.round(p.x)) < .035 || Math.abs(p.y - Math.round(p.y)) < .035) ? 255 : 0;
+    });
+    const detected = detectGrid(image);
+    expect(detected).not.toBeNull();
+    if (!detected) return;
+    const output = imageToPlane(detected.quad, detected.columns, detected.rows);
+    const toImage = projectiveMap([{ x: 0, y: 0 }, { x: 8, y: 0 }, { x: 8, y: 6 }, { x: 0, y: 6 }], quad);
+    const p = output(toImage({ x: 4, y: 3 }));
+    expect(Math.abs(p.x - Math.round(p.x))).toBeLessThan(.15);
+    expect(Math.abs(p.y - Math.round(p.y))).toBeLessThan(.15);
+  });
+});
+
+describe('SVG export', () => {
+  const square: Point[][] = [[{ x: 2, y: 2 }, { x: 6, y: 2 }, { x: 6, y: 6 }, { x: 2, y: 6 }]];
+  it('exports physical dimensions including stroke padding', () => {
+    const svg = createSvg(square, options);
+    expect(svg).toContain('width="41mm" height="41mm"');
+    expect(svg).toContain('fill-rule="evenodd"');
+  });
+  it('scales grid-calibrated output using the supplied physical spacing', () => {
+    expect(createSvg(square, { ...options, grid: true, spacing: 10 })).toContain('width="41mm" height="41mm"');
+    expect(createSvg(square, { ...options, grid: true, spacing: 20 })).toContain('width="81mm" height="81mm"');
+  });
+  it('rejects unknown scale and invalid grids', () => {
+    expect(() => createSvg(square, { ...options, imageWidthMm: 0 })).toThrow(/width/);
+    expect(() => createSvg(square, { ...options, grid: true, quad: [options.quad[0], options.quad[2], options.quad[1], options.quad[3]] })).toThrow(/quadrilateral/);
+    expect(() => createSvg(square, { ...options, grid: true, quad: [{ x: 4, y: 4 }, { x: 6, y: 4 }, { x: 9, y: 8 }, { x: 1, y: 8 }] })).toThrow(/horizon/);
+  });
+  it('outputs cubic curves and engineering hatches when requested', () => {
+    const svg = createSvg(square, { ...options, smooth: true, fill: 'cross' });
+    expect(svg).toContain('<pattern');
+    expect(svg).toMatch(/ C[-\d]/);
+    expect(Number(svg.match(/width="([\d.]+)mm"/)?.[1])).toBeGreaterThan(41);
+  });
+});
