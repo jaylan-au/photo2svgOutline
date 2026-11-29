@@ -4,7 +4,7 @@ import { parseImageColor } from './detection';
 export interface Raster { width: number; height: number; data: Uint8ClampedArray }
 export interface TraceOptions {
   sensitivity: number; minArea: number; cleanup: number; lassos: Point[][];
-  ignoredColors?: string[]; colorTolerance?: number; fillHoleArea?: number;
+  ignoredColors?: string[]; blendColors?: string[]; colorTolerance?: number; fillHoleArea?: number;
   ignoreBorderMarks?: boolean;
   grid?: { quad: Quad; columns: number; rows: number; colorHint?: string };
 }
@@ -109,11 +109,19 @@ export function traceImage(image: Raster, options: TraceOptions): Point[][] {
   const rawMask = options.grid && !hasTransparency ? new Uint8Array(width * height) : undefined;
   const threshold = 150 - options.sensitivity * 1.35;
   const ignoredColors = (options.ignoredColors ?? []).map(parseImageColor);
+  const blendColors = (options.blendColors ?? []).map(parseImageColor);
+  const blendMask = blendColors.length ? new Uint8Array(width * height) : undefined;
+  const validMask = blendMask ? new Uint8Array(width * height) : undefined;
+  const matches = (i: number, colors: Color[]) => colors.some(color =>
+    Math.hypot(data[i] - color.r, data[i + 1] - color.g, data[i + 2] - color.b) <= (options.colorTolerance ?? 0));
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
     const i = (y * width + x) * 4;
     const inHint = options.lassos.length === 0 || options.lassos.some(p => insidePolygon({ x: x + 0.5, y: y + 0.5 }, p));
-    if (!inHint || data[i + 3] < 128 || ignoredColors.some(color =>
-      Math.hypot(data[i] - color.r, data[i + 1] - color.g, data[i + 2] - color.b) <= (options.colorTolerance ?? 0))) continue;
+    if (!inHint || data[i + 3] < 128 || matches(i, ignoredColors)) continue;
+    if (validMask && blendMask) {
+      validMask[y * width + x] = 1;
+      if (matches(i, blendColors)) blendMask[y * width + x] = 1;
+    }
     let distance = background ? Math.hypot(data[i] - background.r / background.count, data[i + 1] - background.g / background.count, data[i + 2] - background.b / background.count) : 0;
     if (rawMask) rawMask[y * width + x] = distance > threshold ? 1 : 0;
     if (palette.length && base && line) {
@@ -143,6 +151,7 @@ export function traceImage(image: Raster, options: TraceOptions): Point[][] {
       }
     });
   }
+  if (blendMask && validMask) blendSurroundedRegions(mask, blendMask, validMask, width, height);
   let cleaned: Uint8Array = mask;
   for (let i = 0; i < options.cleanup; i++) cleaned = morph(cleaned, width, height, false);
   for (let i = 0; i < options.cleanup; i++) cleaned = morph(cleaned, width, height, true);
@@ -167,6 +176,34 @@ export function traceImage(image: Raster, options: TraceOptions): Point[][] {
     });
   }
   return contours(cleaned, width, height);
+}
+
+// Only change a matching component when its entire boundary agrees. Unknown
+// pixels (transparent, excluded or outside a lasso) make the result ambiguous.
+function blendSurroundedRegions(mask: Uint8Array, blend: Uint8Array, valid: Uint8Array, width: number, height: number): void {
+  const queue = new Uint32Array(blend.length);
+  for (let start = 0; start < blend.length; start++) {
+    if (blend[start] !== 1) continue;
+    let head = 0, tail = 0, neighborValue = -1, ambiguous = false;
+    queue[tail++] = start; blend[start] = 2;
+    const visit = (next: number) => {
+      if (blend[next] === 1) { blend[next] = 2; queue[tail++] = next; }
+      else if (blend[next] === 0) {
+        if (!valid[next]) ambiguous = true;
+        else if (neighborValue < 0) neighborValue = mask[next];
+        else if (neighborValue !== mask[next]) ambiguous = true;
+      }
+    };
+    while (head < tail) {
+      const pos = queue[head++], x = pos % width, y = Math.floor(pos / width);
+      if (x === 0 || y === 0 || x === width - 1 || y === height - 1) ambiguous = true;
+      if (x > 0) visit(pos - 1);
+      if (x + 1 < width) visit(pos + 1);
+      if (y > 0) visit(pos - width);
+      if (y + 1 < height) visit(pos + width);
+    }
+    if (!ambiguous && neighborValue >= 0) for (let i = 0; i < tail; i++) mask[queue[i]] = neighborValue;
+  }
 }
 
 function morph(mask: Uint8Array, width: number, height: number, dilate: boolean): Uint8Array {

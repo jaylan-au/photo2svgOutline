@@ -45,6 +45,69 @@ describe('tracing', () => {
     expect(traceImage(image, { ...settings, ignoredColors: ['#050505'], colorTolerance: 9 })).toHaveLength(0);
     expect(() => traceImage(image, { ...settings, ignoredColors: ['invalid'] })).toThrow(/hexadecimal/);
   });
+  it('blends matching regions into consistently classified foreground or background', () => {
+    const image = raster(50, 50, (x, y) => {
+      if ((x >= 20 && x < 25 && y >= 20 && y < 25) || (x >= 2 && x < 5 && y >= 2 && y < 5)) return 240;
+      return x >= 8 && x < 42 && y >= 8 && y < 42 ? 30 : 255;
+    });
+    const settings = { sensitivity: 55, minArea: 2, cleanup: 0, lassos: [], colorTolerance: 0 };
+    const excluded = traceImage(image, { ...settings, ignoredColors: ['#f0f0f0'] });
+    const blended = traceImage(image, { ...settings, blendColors: ['#f0f0f0'] });
+    expect(excluded).toHaveLength(2);
+    expect(blended).toHaveLength(1);
+    expect(insidePolygon({ x: 22, y: 22 }, blended[0])).toBe(true);
+    expect(insidePolygon({ x: 3, y: 3 }, blended[0])).toBe(false);
+    expect(traceImage(image, { ...settings, ignoredColors: ['#f0f0f0'], blendColors: ['#f0f0f0'] })).toEqual(excluded);
+  });
+  it('leaves matching regions unchanged when their boundary or lasso is ambiguous', () => {
+    const image = raster(50, 50, (x, y) => {
+      if ((x >= 5 && x < 12 && y >= 20 && y < 25) || (x >= 25 && x < 35 && y >= 28 && y < 33)) return 240;
+      return x >= 8 && x < 42 && y >= 8 && y < 42 ? 30 : 255;
+    });
+    const settings = { sensitivity: 55, minArea: 2, cleanup: 0, lassos: [], colorTolerance: 0 };
+    const withBoundary = traceImage(image, settings);
+    const blended = traceImage(image, { ...settings, blendColors: ['#f0f0f0'] });
+    expect(blended).toHaveLength(1);
+    expect(blended[0]).toEqual(withBoundary[0]);
+    const lassos = [[{ x: 0, y: 0 }, { x: 30, y: 0 }, { x: 30, y: 50 }, { x: 0, y: 50 }]];
+    expect(traceImage(image, { ...settings, lassos, blendColors: ['#f0f0f0'] })).toEqual(traceImage(image, { ...settings, lassos }));
+  });
+  it('does not blend across transparent or excluded pixels', () => {
+    const image = raster(40, 40, (x, y) => x >= 18 && x < 23 && y >= 18 && y < 23 ? 30 : 255);
+    const settings = { sensitivity: 55, minArea: 2, cleanup: 0, lassos: [], colorTolerance: 0, blendColors: ['#1e1e1e'] };
+    image.data[(20 * 40 + 17) * 4 + 3] = 0;
+    expect(traceImage(image, settings)).toEqual(traceImage(image, { ...settings, blendColors: [] }));
+    image.data[(20 * 40 + 17) * 4 + 3] = 255;
+    const i = (20 * 40 + 17) * 4;
+    image.data[i] = image.data[i + 1] = image.data[i + 2] = 80;
+    const ignoredColors = ['#505050'];
+    expect(traceImage(image, { ...settings, ignoredColors })).toEqual(traceImage(image, { ...settings, ignoredColors, blendColors: [] }));
+    image.data[i] = image.data[i + 1] = image.data[i + 2] = 255;
+    expect(traceImage(image, settings)).toHaveLength(0);
+  });
+  it('supports multiple independently selected blend colors', () => {
+    const image = raster(50, 50, (x, y) => {
+      if (x >= 18 && x < 23 && y >= 18 && y < 23) return 240;
+      if (x >= 28 && x < 33 && y >= 28 && y < 33) return 230;
+      return x >= 8 && x < 42 && y >= 8 && y < 42 ? 30 : 255;
+    });
+    const settings = { sensitivity: 55, minArea: 2, cleanup: 0, lassos: [], colorTolerance: 0 };
+    expect(traceImage(image, { ...settings, blendColors: ['#f0f0f0'] })).toHaveLength(2);
+    expect(traceImage(image, { ...settings, blendColors: ['#f0f0f0', '#e6e6e6'] })).toHaveLength(1);
+  });
+  it('blends an enclosed spot after grid removal', () => {
+    const grid = { quad: [{ x: 20, y: 20 }, { x: 140, y: 20 }, { x: 140, y: 120 }, { x: 20, y: 120 }] as Quad, columns: 6, rows: 5 };
+    const image = raster(160, 140, (x, y) => x >= 20 && x <= 140 && y >= 20 && y <= 120 &&
+      ((x - 20) % 20 === 0 || (y - 20) % 20 === 0) ? 0 : 255);
+    for (let y = 40; y < 110; y++) for (let x = 40; x < 120; x++) {
+      const i = (y * 160 + x) * 4;
+      if (x >= 65 && x < 70 && y >= 65 && y < 70) image.data[i] = image.data[i + 1] = image.data[i + 2] = 240;
+      else { image.data[i] = 220; image.data[i + 1] = 0; image.data[i + 2] = 0; }
+    }
+    const settings = { sensitivity: 55, minArea: 25, cleanup: 0, lassos: [], grid, colorTolerance: 0 };
+    expect(traceImage(image, settings)).toHaveLength(2);
+    expect(traceImage(image, { ...settings, blendColors: ['#f0f0f0'] })).toHaveLength(1);
+  });
   it('preserves rectangular corners when a ring starts halfway along an edge', () => {
     const image = raster(12, 12, (x, y) => x >= 2 && x < 10 && y >= 2 && y < 10 && !(x >= 4 && x < 7 && y >= 4 && y < 7) ? 0 : 255);
     const hole = trace(image)[1];

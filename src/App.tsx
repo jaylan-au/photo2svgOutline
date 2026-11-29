@@ -84,8 +84,8 @@ export function App() {
     }
     if (picker.kind === 'grid') update({ gridColor: color });
     else {
-      const ignoredColors = picker.index === null ? [...active.detection.ignoredColors, color]
-        : active.detection.ignoredColors.map((item, index) => index === picker.index ? color : item);
+      const ignoredColors = picker.index === null ? [...active.detection.ignoredColors, { color, mode: 'exclude' as const }]
+        : active.detection.ignoredColors.map((item, index) => index === picker.index ? { ...item, color } : item);
       changeDetection({ ignoredColors });
     }
     setPicker(null);
@@ -101,7 +101,10 @@ export function App() {
     if (!active || (active.options.grid && !active.gridConfirmed)) return null;
     const grid = active.options.grid ? { quad: active.options.quad, columns: active.options.columns, rows: active.options.rows,
       colorHint: active.gridColor ?? undefined } : undefined;
-    const options: TraceOptions = { ...active.appliedDetection, lassos: active.lassos, grid, ignoreBorderMarks: active.ignoreBorderMarks };
+    const { ignoredColors, ...detection } = active.appliedDetection;
+    const options: TraceOptions = { ...detection, lassos: active.lassos, grid, ignoreBorderMarks: active.ignoreBorderMarks,
+      ignoredColors: ignoredColors.filter(rule => rule.mode === 'exclude').map(rule => rule.color),
+      blendColors: ignoredColors.filter(rule => rule.mode === 'blend').map(rule => rule.color) };
     return { id: active.id, raster: active.raster, options };
   }, [active?.id, active?.raster, active?.appliedDetection, active?.lassos, active?.options.grid, active?.gridConfirmed,
     active?.options.quad, active?.options.columns, active?.options.rows, active?.ignoreBorderMarks, active?.gridColor]);
@@ -236,15 +239,19 @@ export function App() {
             <RangeField label="Minimum object area" value={active.detection.minArea} min={1} max={500} onChange={minArea => changeDetection({ minArea })} hint="Remove specks smaller than this area (pixels²)." />
             <RangeField label="Edge cleanup" value={active.detection.cleanup} min={0} max={3} onChange={cleanup => changeDetection({ cleanup })} hint="Remove thin protrusions; may also remove fine features." />
             <details><summary>Advanced color and texture</summary>
-              <small>Ignored colors are treated as background, even inside objects. Filling holes can remove real details.</small>
-              {active.detection.ignoredColors.map((color, index) => <div class="ignored-color" key={index}>
-                <label class="field"><span>Ignored color {index + 1}</span><input type="color" value={color} onInput={e => { setPicker(null); changeDetection({ ignoredColors: active.detection.ignoredColors.map((item, i) => i === index ? e.currentTarget.value : item) }); }} /><small aria-hidden="true">{color}</small></label>
+              <small>Exclude treats a color as background. Blend uses the surrounding classification when it is unambiguous. Either can remove real details.</small>
+              {active.detection.ignoredColors.map((rule, index) => <div class="ignored-color" key={index}>
+                <label class="field"><span>Ignored color {index + 1}</span><input type="color" value={rule.color} onInput={e => { setPicker(null); changeDetection({ ignoredColors: active.detection.ignoredColors.map((item, i) => i === index ? { ...item, color: e.currentTarget.value } : item) }); }} /><small aria-hidden="true">{rule.color}</small></label>
                 <div class="ignored-color-actions"><button class="text-button" aria-label={`Pick ignored color ${index + 1} from image`} onClick={() => startPicking(index)}>Pick from image</button>
-                  <button class="text-button" aria-label={`Remove ignored color ${index + 1}`} onClick={() => { setPicker(null); changeDetection({ ignoredColors: active.detection.ignoredColors.filter((_, i) => i !== index) }); }}>Remove</button></div>
+                  <button class="text-button" aria-label={`Remove ignored color ${index + 1}`} onClick={() => { setPicker(null); changeDetection({ ignoredColors: active.detection.ignoredColors.filter((_, i) => i !== index) }); }}>Remove</button>
+                  <label class="field"><span>Color {index + 1} treatment</span><select value={rule.mode} onChange={e => {
+                    const mode = e.currentTarget.value;
+                    if (mode === 'exclude' || mode === 'blend') changeDetection({ ignoredColors: active.detection.ignoredColors.map((item, i) => i === index ? { ...item, mode } : item) });
+                  }}><option value="exclude">Exclude</option><option value="blend">Blend with surroundings</option></select></label></div>
               </div>)}
               <button class="button outline wide" onClick={() => startPicking(null)}>Add ignored color from image</button>
-              <button class="button outline wide" onClick={() => { setPicker(null); changeDetection({ ignoredColors: [...active.detection.ignoredColors, '#808080'] }); }}>Add ignored color manually</button>
-              {active.detection.ignoredColors.length > 0 && <RangeField label="Color tolerance" value={active.detection.colorTolerance} min={0} max={200} onChange={colorTolerance => changeDetection({ colorTolerance })} hint="Larger values ignore more similar colors." />}
+              <button class="button outline wide" onClick={() => { setPicker(null); changeDetection({ ignoredColors: [...active.detection.ignoredColors, { color: '#808080', mode: 'exclude' }] }); }}>Add ignored color manually</button>
+              {active.detection.ignoredColors.length > 0 && <RangeField label="Color tolerance" value={active.detection.colorTolerance} min={0} max={200} onChange={colorTolerance => changeDetection({ colorTolerance })} hint="Larger values match more similar colors." />}
               <NumberField label="Fill holes up to" value={active.detection.fillHoleArea} unit="px²" min={0} onChange={fillHoleArea => changeDetection({ fillHoleArea })} />
               <small>Zero leaves all detected holes intact.</small>
             </details>

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added an optional per-color Blend treatment for consistently surrounded
+  regions, alongside the existing Exclude treatment.
 - Increased printed grid line thickness to 0.4 mm.
 - Refined automatic grid fits against full-resolution line centers.
 - Added an optional sampled grid-line color hint for detection and grid removal.

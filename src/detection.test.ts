@@ -30,4 +30,13 @@ describe('adaptive detection settings', () => {
     expect(more.detection).toMatchObject({ sensitivity: 70, cleanup: 2 });
     expect(more.appliedDetection).toBe(settings);
   });
+
+  it('defers color treatment changes when detection is slow', () => {
+    const current: DetectionSettings = { ...settings, ignoredColors: [{ color: '#808080', mode: 'exclude' }] };
+    const ignoredColors: DetectionSettings['ignoredColors'] = [{ color: '#808080', mode: 'blend' }];
+    const slow = updateDetection(current, current, true, { ignoredColors });
+    expect(slow.detection.ignoredColors).toEqual(ignoredColors);
+    expect(slow.appliedDetection.ignoredColors).toEqual(current.ignoredColors);
+    expect(updateDetection(current, current, false, { ignoredColors }).appliedDetection.ignoredColors).toEqual(ignoredColors);
+  });
 });

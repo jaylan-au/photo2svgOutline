@@ -1,11 +1,13 @@
 import type { Point } from './geometry';
 import type { Raster } from './trace';
 
+export interface ColorRule { color: string; mode: 'exclude' | 'blend' }
+
 export interface DetectionSettings {
   sensitivity: number;
   minArea: number;
   cleanup: number;
-  ignoredColors: string[];
+  ignoredColors: ColorRule[];
   colorTolerance: number;
   fillHoleArea: number;
 }
