@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Hid the development-only publish button from the interface while retaining
+  programmatic access for browser tests.
 - Added advanced color exclusions and an optional maximum hole-fill area for
   mottled objects.
 - Avoid restoring grid-colored components solely because they are inside a lasso

@@ -29,8 +29,10 @@ physical measurement of the objects.
 ### Accessing SVG output in browser tests
 
 The browser's download mechanism may not give automated tools access to the
-downloaded file. With `npm run dev`, click **Publish for testing** beside the
-preview to explicitly make the current SVG available as text at:
+downloaded file. With `npm run dev`, the test-only publish button is hidden
+from the interface. After generating an SVG, browser automation or the browser
+console can invoke `document.querySelector('[data-testid="publish-test-svg"]').click()`
+to explicitly make the current SVG available as text at:
 
 ```sh
 curl http://127.0.0.1:5173/__outline_test__/latest.svg

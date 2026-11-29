@@ -165,7 +165,7 @@ export function App() {
           <div class="canvas-help"><span class="help-icon">✳</span><span>{mode === 'lasso' ? 'Draw around each object to focus the trace. Leave empty to use the whole image.' : 'Drag the numbered corners to align the virtual grid with your photo.'}</span>
             {active.lassos.length > 0 && <button class="text-button" onClick={() => update({ lassos: [] })}>Clear lassos ({active.lassos.length})</button>}</div>
           <div class="preview-header"><div><span class="section-kicker">03 / OUTPUT</span><h2>Outline preview</h2></div><div class="output-actions">
-            {import.meta.env.DEV && <button class="button outline" disabled={!result.svg || publishing} onClick={() => void publishTestSvg()}>{publishing ? 'Publishing…' : 'Publish for testing'}</button>}
+            {import.meta.env.DEV && <button hidden data-testid="publish-test-svg" disabled={!result.svg || publishing} onClick={() => void publishTestSvg()}>{publishing ? 'Publishing…' : 'Publish for testing'}</button>}
             <button class="button primary" disabled={!result.svg} onClick={exportSvg}>↓ &nbsp; Export SVG</button></div></div>
           <div class="preview-stage">{result.svg ? <SvgPreview key={active.id} svg={result.svg} /> : <div class="preview-placeholder">◇<p>{result.error}</p></div>}</div>
           <p class="preview-caption">Dimensions include half the stroke width as padding. Review scale and shape before fabrication.</p>
