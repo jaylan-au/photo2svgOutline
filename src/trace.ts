@@ -3,6 +3,7 @@ import { insidePolygon, projectiveMap, validQuad, type Point, type Quad } from '
 export interface Raster { width: number; height: number; data: Uint8ClampedArray }
 export interface TraceOptions {
   sensitivity: number; minArea: number; cleanup: number; lassos: Point[][];
+  ignoredColors?: string[]; colorTolerance?: number; fillHoleArea?: number;
   ignoreBorderMarks?: boolean;
   grid?: { quad: Quad; columns: number; rows: number };
 }
@@ -97,10 +98,15 @@ export function traceImage(image: Raster, options: TraceOptions): Point[][] {
   const mask = new Uint8Array(width * height);
   const rawMask = options.grid && !hasTransparency ? new Uint8Array(width * height) : undefined;
   const threshold = 150 - options.sensitivity * 1.35;
+  const ignoredColors = (options.ignoredColors ?? []).map(color => {
+    if (!/^#[0-9a-f]{6}$/i.test(color)) throw new Error('Ignored colors must be six-digit hexadecimal colors.');
+    return { r: parseInt(color.slice(1, 3), 16), g: parseInt(color.slice(3, 5), 16), b: parseInt(color.slice(5, 7), 16) };
+  });
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
     const i = (y * width + x) * 4;
     const inHint = options.lassos.length === 0 || options.lassos.some(p => insidePolygon({ x: x + 0.5, y: y + 0.5 }, p));
-    if (!inHint || data[i + 3] < 128) continue;
+    if (!inHint || data[i + 3] < 128 || ignoredColors.some(color =>
+      Math.hypot(data[i] - color.r, data[i + 1] - color.g, data[i + 2] - color.b) <= (options.colorTolerance ?? 0))) continue;
     let distance = background ? Math.hypot(data[i] - background.r / background.count, data[i + 1] - background.g / background.count, data[i + 2] - background.b / background.count) : 0;
     if (rawMask) rawMask[y * width + x] = distance > threshold ? 1 : 0;
     if (palette.length && base && line) {
@@ -134,6 +140,14 @@ export function traceImage(image: Raster, options: TraceOptions): Point[][] {
   for (let i = 0; i < options.cleanup; i++) cleaned = morph(cleaned, width, height, false);
   for (let i = 0; i < options.cleanup; i++) cleaned = morph(cleaned, width, height, true);
   removeSmallComponents(cleaned, width, height, options.minArea);
+  if ((options.fillHoleArea ?? 0) > 0) {
+    const inverse = cleaned.map(value => value ? 0 : 1);
+    forEachComponent(inverse, width, height, (pixels, touchesBorder) => {
+      if (!touchesBorder && pixels.length <= options.fillHoleArea!) {
+        for (const i of pixels) cleaned[i] = 1;
+      }
+    });
+  }
   if (options.grid && options.ignoreBorderMarks && !options.lassos.length) {
     const margin = Math.ceil(Math.min(width, height) * .04);
     const maxArea = Math.max(options.minArea, 100, Math.round(width * height * .0005));

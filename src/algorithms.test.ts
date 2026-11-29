@@ -36,6 +36,15 @@ describe('tracing', () => {
     expect(trace(image)).toHaveLength(1);
     expect(() => traceImage(image, { sensitivity: 55, minArea: 2, cleanup: 0, lassos: [], grid: { quad: options.quad, columns: 10, rows: 10 } })).toThrow(/transparent border/);
   });
+  it('can exclude selected colors and fill only small enclosed holes', () => {
+    const image = raster(24, 24, (x, y) => x >= 2 && x < 22 && y >= 2 && y < 22 &&
+      !(x >= 5 && x < 7 && y >= 5 && y < 7) && !(x >= 12 && x < 16 && y >= 12 && y < 16) ? 0 : 255);
+    const settings = { sensitivity: 55, minArea: 2, cleanup: 0, lassos: [] };
+    expect(traceImage(image, settings)).toHaveLength(3);
+    expect(traceImage(image, { ...settings, fillHoleArea: 4 })).toHaveLength(2);
+    expect(traceImage(image, { ...settings, ignoredColors: ['#050505'], colorTolerance: 9 })).toHaveLength(0);
+    expect(() => traceImage(image, { ...settings, ignoredColors: ['invalid'] })).toThrow(/hexadecimal/);
+  });
   it('preserves rectangular corners when a ring starts halfway along an edge', () => {
     const image = raster(12, 12, (x, y) => x >= 2 && x < 10 && y >= 2 && y < 10 && !(x >= 4 && x < 7 && y >= 4 && y < 7) ? 0 : 255);
     const hole = trace(image)[1];

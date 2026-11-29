@@ -10,6 +10,7 @@ import { TEST_SVG_PATH } from './testSvgPath';
 interface Document {
   id: string; name: string; url: string; raster: Raster;
   sensitivity: number; minArea: number; cleanup: number; lassos: Point[][]; gridConfirmed: boolean; flatObject: boolean; ignoreBorderMarks: boolean;
+  ignoredColors: string[]; colorTolerance: number; fillHoleArea: number;
   options: SvgOptions;
 }
 
@@ -29,6 +30,7 @@ async function loadDocument(file: File): Promise<Document> {
     return {
       id: crypto.randomUUID(), name: file.name, url: URL.createObjectURL(file), raster: { width, height, data },
       sensitivity: 55, minArea: 25, cleanup: 0, lassos: [], gridConfirmed: false, flatObject: false, ignoreBorderMarks: true,
+      ignoredColors: [], colorTolerance: 30, fillHoleArea: 0,
       options: { width, height, imageWidthMm: 0, grid: false, quad, columns: 10, rows: 10, spacing: 10,
         tolerance: 1.5, smooth: false, tension: .5, stroke: '#172c35', strokeWidth: .25,
         dash: 'solid', fill: 'none', hatchColor: '#172c35' },
@@ -71,10 +73,12 @@ export function App() {
       const grid = active.options.grid ? { quad: active.options.quad, columns: active.options.columns, rows: active.options.rows } : undefined;
       return { rings: traceImage(active.raster, {
         sensitivity: active.sensitivity, minArea: active.minArea, cleanup: active.cleanup, lassos: active.lassos, grid, ignoreBorderMarks: active.ignoreBorderMarks,
+        ignoredColors: active.ignoredColors, colorTolerance: active.colorTolerance, fillHoleArea: active.fillHoleArea,
       }), error: '' };
     } catch (error) { return { rings: [], error: error instanceof Error ? error.message : 'Unable to trace the image.' }; }
   }, [active?.raster, active?.sensitivity, active?.minArea, active?.cleanup, active?.lassos,
-    active?.options.grid, active?.gridConfirmed, active?.options.quad, active?.options.columns, active?.options.rows, active?.ignoreBorderMarks]);
+    active?.options.grid, active?.gridConfirmed, active?.options.quad, active?.options.columns, active?.options.rows, active?.ignoreBorderMarks,
+    active?.ignoredColors, active?.colorTolerance, active?.fillHoleArea]);
   const result = useMemo(() => {
     if (!active) return { svg: '', error: '' };
     if (active.options.grid && !active.gridConfirmed) return { svg: '', error: 'Confirm the grid calibration before exporting.' };
@@ -171,6 +175,17 @@ export function App() {
             <RangeField label="Sensitivity" value={active.sensitivity} min={0} max={100} onChange={sensitivity => update({ sensitivity })} hint="Higher values detect subtler color differences." />
             <RangeField label="Minimum object area" value={active.minArea} min={1} max={500} onChange={minArea => update({ minArea })} hint="Remove specks smaller than this area (pixels²)." />
             <RangeField label="Edge cleanup" value={active.cleanup} min={0} max={3} onChange={cleanup => update({ cleanup })} hint="Remove thin protrusions; may also remove fine features." />
+            <details><summary>Advanced color and texture</summary>
+              <small>Ignored colors are treated as background, even inside objects. Filling holes can remove real details.</small>
+              {active.ignoredColors.map((color, index) => <div class="ignored-color" key={index}>
+                <label class="field"><span>Ignored color {index + 1}</span><input type="color" value={color} onInput={e => update({ ignoredColors: active.ignoredColors.map((item, i) => i === index ? e.currentTarget.value : item) })} /></label>
+                <button class="text-button" onClick={() => update({ ignoredColors: active.ignoredColors.filter((_, i) => i !== index) })}>Remove</button>
+              </div>)}
+              <button class="button outline wide" onClick={() => update({ ignoredColors: [...active.ignoredColors, '#808080'] })}>Add ignored color</button>
+              {active.ignoredColors.length > 0 && <RangeField label="Color tolerance" value={active.colorTolerance} min={0} max={200} onChange={colorTolerance => update({ colorTolerance })} hint="Larger values ignore more similar colors." />}
+              <NumberField label="Fill holes up to" value={active.fillHoleArea} unit="px²" min={0} onChange={fillHoleArea => update({ fillHoleArea })} />
+              <small>Zero leaves all detected holes intact.</small>
+            </details>
           </div>
           <div class="setting-section"><div class="setting-title"><span>02</span> Scale & perspective</div>
             <label class="check"><input type="checkbox" checked={active.flatObject} onChange={e => update({ flatObject: e.currentTarget.checked })} /> Object is flat and lies in the reference plane</label>

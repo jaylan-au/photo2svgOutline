@@ -54,6 +54,9 @@ not publish sensitive output on a shared machine.
   For images with mostly transparent borders, opacity defines the foreground.
   Sensitivity controls color distance; a freehand lasso restricts detection to
   its interior. Multiple lassos form a union, not separate classifications.
+- Advanced detection can exclude multiple chosen RGB colors within a shared
+  color-distance tolerance and fill enclosed holes up to a specified pixel area.
+  Exclusion can remove object pixels and filling can erase genuine holes.
 - Detection traces connected foreground regions and their holes. Minimum area
   removes small foreground components; edge cleanup performs a morphological
   opening that can remove fine details. Simplification and optional Catmull-Rom
