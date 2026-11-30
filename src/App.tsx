@@ -32,12 +32,12 @@ async function loadDocument(file: File): Promise<Document> {
     ctx.drawImage(bitmap, 0, 0, width, height);
     const data = ctx.getImageData(0, 0, width, height).data;
     const quad: Quad = [{ x: width * .1, y: height * .1 }, { x: width * .9, y: height * .1 }, { x: width * .9, y: height * .9 }, { x: width * .1, y: height * .9 }];
-    const detection: DetectionSettings = { sensitivity: 55, minArea: 25, cleanup: 0, ignoredColors: [], colorTolerance: 30, fillHoleArea: 0 };
+    const detection: DetectionSettings = { mode: 'silhouette', sensitivity: 55, minArea: 25, cleanup: 0, ignoredColors: [], colorTolerance: 30, fillHoleArea: 0 };
     return {
       id: crypto.randomUUID(), name: file.name, url: URL.createObjectURL(file), raster: { width, height, data }, rotation: 0,
       detection, appliedDetection: detection, slowDetection: false, lassos: [], gridConfirmed: false, flatObject: false, ignoreBorderMarks: true, gridColor: null,
       options: { width, height, imageWidthMm: 0, grid: false, quad, columns: 10, rows: 10, spacing: 10,
-        tolerance: 1.5, smooth: false, tension: .5, stroke: '#172c35', strokeWidth: .25,
+        tolerance: 1.5, smoothing: 0, smooth: false, tension: .5, stroke: '#172c35', strokeWidth: .25,
         dash: 'solid', fill: 'none', hatchColor: '#172c35' },
     };
   } finally { bitmap.close(); }
@@ -110,32 +110,32 @@ export function App() {
     return { id: active.id, raster: active.raster, options };
   }, [active?.id, active?.raster, active?.appliedDetection, active?.lassos, active?.options.grid, active?.gridConfirmed,
     active?.options.quad, active?.options.columns, active?.options.rows, active?.ignoreBorderMarks, active?.gridColor]);
-  const [traceState, setTraceState] = useState<{ request: typeof request; rings: Point[][]; error: string } | null>(null);
+  const [traceState, setTraceState] = useState<{ request: typeof request; rings: Point[][]; edges: Point[][]; error: string } | null>(null);
   useEffect(() => {
     if (!request) return;
     let worker: Worker;
     try { worker = new Worker(new URL('./traceWorker.ts', import.meta.url), { type: 'module' }); }
     catch (error) {
-      setTraceState({ request, rings: [], error: `Could not start detection: ${error instanceof Error ? error.message : 'worker unavailable'}` });
+      setTraceState({ request, rings: [], edges: [], error: `Could not start detection: ${error instanceof Error ? error.message : 'worker unavailable'}` });
       return;
     }
-    worker.onmessage = (event: MessageEvent<{ rings: Point[][]; error: string; duration: number }>) => {
-      setTraceState({ request, rings: event.data.rings, error: event.data.error });
+    worker.onmessage = (event: MessageEvent<{ rings: Point[][]; edges: Point[][]; error: string; duration: number }>) => {
+      setTraceState({ request, rings: event.data.rings, edges: event.data.edges, error: event.data.error });
       setDocuments(docs => docs.map(doc => doc.id === request.id ? { ...doc, slowDetection: isSlowDetection(event.data.duration) } : doc));
     };
-    worker.onerror = event => setTraceState({ request, rings: [], error: `Detection failed: ${event.message || 'worker error'}` });
+    worker.onerror = event => setTraceState({ request, rings: [], edges: [], error: `Detection failed: ${event.message || 'worker error'}` });
     worker.postMessage({ raster: request.raster, options: request.options });
     return () => worker.terminate();
   }, [request]);
   const running = !!request && traceState?.request !== request;
-  const trace = !running && traceState?.request === request ? traceState : { rings: [], error: '' };
+  const trace = !running && traceState?.request === request ? traceState : { rings: [], edges: [], error: '' };
   const pendingDetection = !!active && active.detection !== active.appliedDetection;
   const result = useMemo(() => {
     if (!active) return { svg: '', error: '' };
     if (active.options.grid && !active.gridConfirmed) return { svg: '', error: 'Confirm the grid calibration before exporting.' };
     if (running) return { svg: '', error: 'Detecting objects…' };
     if (trace.error) return { svg: '', error: trace.error };
-    try { return { svg: createSvg(trace.rings, active.options), error: '' }; }
+    try { return { svg: createSvg(trace.rings, active.options, trace.edges), error: '' }; }
     catch (error) { return { svg: '', error: error instanceof Error ? error.message : 'Unable to create SVG.' }; }
   }, [trace, running, active?.options, active?.gridConfirmed]);
 
@@ -169,6 +169,10 @@ export function App() {
     const items: CollectionSvg[] = [];
     const skipped: string[] = [];
     for (const doc of documents) {
+      if (doc.detection !== doc.appliedDetection) {
+        skipped.push(`${doc.name}: apply detection settings`);
+        continue;
+      }
       if (doc.options.grid && !doc.gridConfirmed) {
         skipped.push(`${doc.name}: confirm the grid calibration`);
         continue;
@@ -192,7 +196,7 @@ export function App() {
             worker.terminate();
             if (event.data.error) reject(new Error(event.data.error));
             else {
-              try { resolve(createSvg(event.data.rings, doc.options)); }
+              try { resolve(createSvg(event.data.rings, doc.options, event.data.edges)); }
               catch (error) { reject(error); }
             }
           };
@@ -294,8 +298,13 @@ export function App() {
         </section>
         <aside class="settings panel"><div class="panel-heading"><div><span class="section-kicker">04 / FINE TUNE</span><h2>Trace settings</h2></div><span class="sliders-icon">☷</span></div>
           <div class="setting-section"><div class="setting-title"><span>01</span> Object detection</div><p>Isolate objects against a mostly solid background.</p>
+            <label class="field"><span>Detection mode</span><select value={active.detection.mode} onChange={e => {
+              const mode = e.currentTarget.value;
+              if (mode === 'silhouette' || mode === 'edges') changeDetection({ mode });
+            }}><option value="silhouette">Silhouette and holes</option><option value="edges">Silhouette and visible edges</option></select></label>
+            {active.detection.mode === 'edges' && <small>Finds contrast edges inside the detected silhouette. Texture and lighting may produce extra lines; faint details can be missed.</small>}
             <RangeField label="Sensitivity" value={active.detection.sensitivity} min={0} max={100} onChange={sensitivity => changeDetection({ sensitivity })} hint="Higher values detect subtler color differences." />
-            <RangeField label="Minimum object area" value={active.detection.minArea} min={1} max={500} onChange={minArea => changeDetection({ minArea })} hint="Remove specks smaller than this area (pixels²)." />
+            <RangeField label="Minimum object area" value={active.detection.minArea} min={1} max={500} onChange={minArea => changeDetection({ minArea })} hint="Remove small foreground regions; in edge mode also remove edge groups with fewer pixels." />
             <RangeField label="Edge cleanup" value={active.detection.cleanup} min={0} max={3} onChange={cleanup => changeDetection({ cleanup })} hint="Remove thin protrusions; may also remove fine features." />
             <details><summary>Advanced color and texture</summary>
               <small>Exclude treats a color as background. Blend uses the surrounding classification when it is unambiguous. Either can remove real details.</small>
@@ -340,6 +349,7 @@ export function App() {
           </div>
           <div class="setting-section"><div class="setting-title"><span>03</span> Path geometry</div>
             <label class="field"><span>Path type</span><select value={o!.smooth ? 'curves' : 'lines'} onChange={e => updateOptions({ smooth: e.currentTarget.value === 'curves' })}><option value="lines">Straight lines</option><option value="curves">Catmull-Rom curves</option></select></label>
+            <RangeField label="Edge smoothing" value={o!.smoothing ?? 0} min={0} max={10} onChange={smoothing => updateOptions({ smoothing })} hint="Smooth all paths; higher values can round corners and alter dimensions." />
             <RangeField label="Simplification" value={o!.tolerance} min={0} max={10} step={0.5} onChange={tolerance => updateOptions({ tolerance })} hint="Higher values use fewer points." />
             {o!.smooth && <RangeField label="Curve tension" value={o!.tension} min={0} max={1} step={0.1} onChange={tension => updateOptions({ tension })} />}
           </div>

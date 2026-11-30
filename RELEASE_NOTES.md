@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added an optional Canny-style internal-edge mode alongside silhouette tracing,
+  and a whole-path smoothing control. Both can alter or miss real details.
+- Collection export skips images with unapplied detection settings.
 - Added collection ZIP export for every export-ready image, with collision-safe
   filenames and a clear summary of skipped documents.
 - Added a portable real-photo fixture manifest and Vitest harness under

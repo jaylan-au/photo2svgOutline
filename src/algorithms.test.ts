@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { imagePointFromClient, imageToPlane, insidePolygon, projectiveMap, simplifyClosed, validQuad, type Point, type Quad } from './geometry';
+import { imagePointFromClient, imageToPlane, insidePolygon, projectiveMap, simplifyClosed, smoothPath, validQuad, type Point, type Quad } from './geometry';
 import { detectGrid } from './grid';
+import { findInteriorEdges } from './edges';
 import { createSvg, type SvgOptions } from './svg';
-import { traceImage, type Raster } from './trace';
+import { traceImage, traceImageWithEdges, type Raster } from './trace';
 
 function raster(width: number, height: number, pixel: (x: number, y: number) => number): Raster {
   const data = new Uint8ClampedArray(width * height * 4);
@@ -19,6 +20,39 @@ const options: SvgOptions = { width: 10, height: 10, imageWidthMm: 100, grid: fa
   stroke: '#000000', strokeWidth: 1, dash: 'solid', fill: 'none', hatchColor: '#000000' };
 
 describe('tracing', () => {
+  it('keeps weak edges connected to strong ones but rejects isolated weak edges', () => {
+    const mask = new Uint8Array(64 * 64).fill(1);
+    const connected = raster(64, 64, (x, y) => x < 32 ? 0 : Math.max(12, Math.min(50, 50 - (y - 15))));
+    const weak = raster(64, 64, x => x < 32 ? 0 : 12);
+    const points = findInteriorEdges(connected, mask, 100, 1).flat();
+    expect(points.some(p => p.x > 29 && p.x < 34 && p.y < 20)).toBe(true);
+    expect(points.some(p => p.x > 29 && p.x < 34 && p.y > 45)).toBe(true);
+    expect(findInteriorEdges(weak, mask, 100, 1)).toEqual([]);
+  });
+  it('finds internal contrast edges as open paths without duplicating the silhouette', () => {
+    const image = raster(80, 80, (x, y) => x >= 10 && x < 70 && y >= 10 && y < 70
+      ? (x >= 30 && x < 50 && y >= 25 && y < 55 ? 110 : 35) : 255);
+    const settings = { sensitivity: 55, minArea: 5, cleanup: 0, lassos: [] };
+    const silhouette = traceImageWithEdges(image, settings);
+    const result = traceImageWithEdges(image, { ...settings, mode: 'edges' });
+    expect(result.rings).toEqual(silhouette.rings);
+    expect(silhouette.edges).toEqual([]);
+    expect(result.edges.length).toBeGreaterThan(0);
+    expect(result.edges.flat().every(p => p.x > 20 && p.x < 60 && p.y > 15 && p.y < 65)).toBe(true);
+    expect(traceImageWithEdges(image, { ...settings, mode: 'edges', minArea: 500 }).edges).toEqual([]);
+    const lasso = [[{ x: 0, y: 0 }, { x: 24, y: 0 }, { x: 24, y: 80 }, { x: 0, y: 80 }]];
+    expect(traceImageWithEdges(image, { ...settings, mode: 'edges', lassos: lasso }).edges).toEqual([]);
+  });
+  it('does not export grid lines outside the segmented object as internal edges', () => {
+    const grid = { quad: [{ x: 20, y: 20 }, { x: 140, y: 20 }, { x: 140, y: 120 }, { x: 20, y: 120 }] as Quad, columns: 6, rows: 5 };
+    const image = raster(160, 140, (x, y) => {
+      if (x >= 45 && x < 115 && y >= 35 && y < 105) return x >= 70 && x < 90 && y >= 55 && y < 85 ? 110 : 35;
+      return x >= 20 && x <= 140 && y >= 20 && y <= 120 && ((x - 20) % 20 === 0 || (y - 20) % 20 === 0) ? 0 : 255;
+    });
+    const result = traceImageWithEdges(image, { sensitivity: 55, minArea: 5, cleanup: 0, lassos: [], grid, mode: 'edges' });
+    expect(result.edges.length).toBeGreaterThan(0);
+    expect(result.edges.flat().every(p => p.x > 45 && p.x < 115 && p.y > 35 && p.y < 105)).toBe(true);
+  });
   it('finds the exterior and an interior hole in a solid-background image', () => {
     const image = raster(12, 12, (x, y) => x >= 2 && x < 10 && y >= 2 && y < 10 && !(x >= 4 && x < 7 && y >= 4 && y < 7) ? 0 : 255);
     const rings = trace(image);
@@ -310,5 +344,23 @@ describe('SVG export', () => {
     expect(svg).toContain('<pattern');
     expect(svg).toMatch(/ C[-\d]/);
     expect(Number(svg.match(/width="([\d.]+)mm"/)?.[1])).toBeGreaterThan(41);
+  });
+  it('exports internal edges as unfilled open paths, including with curves', () => {
+    const edge = [[{ x: 3, y: 3 }, { x: 4, y: 4 }, { x: 5, y: 3 }]];
+    for (const smooth of [false, true]) {
+      const svg = createSvg(square, { ...options, smooth, fill: '#d8e8e4' }, edge);
+      const paths = [...svg.matchAll(/<path d="([^"]*)" fill="([^"]*)"/g)];
+      expect(paths).toHaveLength(2);
+      expect(paths[0][2]).toBe('#d8e8e4');
+      expect(paths[1][2]).toBe('none');
+      expect(paths[1][1]).not.toMatch(/Z/);
+      expect(paths[1][1]).toContain(smooth ? ' C' : ' L');
+    }
+  });
+  it('smooths ragged paths while preserving open endpoints', () => {
+    const points = [{ x: 0, y: 0 }, { x: 1, y: 2 }, { x: 2, y: 0 }];
+    expect(smoothPath(points, 0, false)).toEqual(points);
+    expect(smoothPath(points, 1, false)).toEqual([{ x: 0, y: 0 }, { x: 1, y: 1 }, { x: 2, y: 0 }]);
+    expect(createSvg(square, { ...options, smoothing: 2 })).not.toEqual(createSvg(square, options));
   });
 });

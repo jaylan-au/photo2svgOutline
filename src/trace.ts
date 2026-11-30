@@ -1,8 +1,10 @@
 import { insidePolygon, projectiveMap, validQuad, type Point, type Quad } from './geometry';
 import { parseImageColor } from './detection';
+import { findInteriorEdges } from './edges';
 
 export interface Raster { width: number; height: number; data: Uint8ClampedArray }
 export interface TraceOptions {
+  mode?: 'silhouette' | 'edges';
   sensitivity: number; minArea: number; cleanup: number; lassos: Point[][];
   ignoredColors?: string[]; blendColors?: string[]; colorTolerance?: number; fillHoleArea?: number;
   ignoreBorderMarks?: boolean;
@@ -66,6 +68,10 @@ function gridLineColor(image: Raster, grid: NonNullable<TraceOptions['grid']>, b
 }
 
 export function traceImage(image: Raster, options: TraceOptions): Point[][] {
+  return traceImageWithEdges(image, options).rings;
+}
+
+export function traceImageWithEdges(image: Raster, options: TraceOptions): { rings: Point[][]; edges: Point[][] } {
   const { width, height, data } = image;
   const bins = new Map<string, { count: number; r: number; g: number; b: number }>();
   const sample = (x: number, y: number) => {
@@ -187,7 +193,8 @@ export function traceImage(image: Raster, options: TraceOptions): Point[][] {
       }
     });
   }
-  return contours(cleaned, width, height);
+  return { rings: contours(cleaned, width, height),
+    edges: options.mode === 'edges' ? findInteriorEdges(image, cleaned, options.sensitivity, options.minArea) : [] };
 }
 
 // Only change a matching component when its entire boundary agrees. Unknown

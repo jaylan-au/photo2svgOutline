@@ -4,6 +4,7 @@ import type { Raster } from './trace';
 export interface ColorRule { color: string; mode: 'exclude' | 'blend' }
 
 export interface DetectionSettings {
+  mode: 'silhouette' | 'edges';
   sensitivity: number;
   minArea: number;
   cleanup: number;

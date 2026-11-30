@@ -95,9 +95,40 @@ function distanceSquared(a: Point, b: Point): number {
   return (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 }
 
-function controls(points: Point[], i: number, tension: number): [Point, Point] {
-  const p0 = points[(i - 1 + points.length) % points.length], p1 = points[i];
-  const p2 = points[(i + 1) % points.length], p3 = points[(i + 2) % points.length];
+export function simplifyOpen(points: Point[], tolerance: number): Point[] {
+  if (points.length <= 2 || tolerance <= 0) return points;
+  const keep = new Uint8Array(points.length), ranges: [number, number][] = [[0, points.length - 1]];
+  keep[0] = keep[points.length - 1] = 1;
+  while (ranges.length) {
+    const [start, end] = ranges.pop()!;
+    const a = points[start], b = points[end], length = distanceSquared(a, b);
+    let max = tolerance * tolerance, index = -1;
+    for (let i = start + 1; i < end; i++) {
+      const p = points[i];
+      const t = length ? Math.max(0, Math.min(1, ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / length)) : 0;
+      const d = distanceSquared(p, { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) });
+      if (d > max) { max = d; index = i; }
+    }
+    if (index >= 0) { keep[index] = 1; ranges.push([start, index], [index, end]); }
+  }
+  return points.filter((_, i) => keep[i]);
+}
+
+export function smoothPath(points: Point[], iterations: number, closed: boolean): Point[] {
+  let result = points;
+  for (let pass = 0; pass < iterations; pass++) {
+    result = result.map((p, i) => {
+      if (!closed && (i === 0 || i === result.length - 1)) return p;
+      const a = result[(i - 1 + result.length) % result.length], b = result[(i + 1) % result.length];
+      return { x: (a.x + 2 * p.x + b.x) / 4, y: (a.y + 2 * p.y + b.y) / 4 };
+    });
+  }
+  return result;
+}
+
+function controls(points: Point[], i: number, tension: number, closed: boolean): [Point, Point] {
+  const p0 = points[closed ? (i - 1 + points.length) % points.length : Math.max(0, i - 1)], p1 = points[i];
+  const p2 = points[(i + 1) % points.length], p3 = points[closed ? (i + 2) % points.length : Math.min(points.length - 1, i + 2)];
   const k = (1 - tension) / 6;
   return [{ x: p1.x + (p2.x - p0.x) * k, y: p1.y + (p2.y - p0.y) * k },
     { x: p2.x - (p3.x - p1.x) * k, y: p2.y - (p3.y - p1.y) * k }];
@@ -105,10 +136,10 @@ function controls(points: Point[], i: number, tension: number): [Point, Point] {
 
 // Cubic extrema can lie outside the points being interpolated, so compute them
 // before cropping the SVG rather than clipping smoothed parts at the viewBox.
-export function curveExtrema(points: Point[], tension: number): Point[] {
+export function curveExtrema(points: Point[], tension: number, closed = true): Point[] {
   const extrema = [...points];
-  for (let i = 0; i < points.length; i++) {
-    const p0 = points[i], p3 = points[(i + 1) % points.length], [p1, p2] = controls(points, i, tension);
+  for (let i = 0; i < points.length - (closed ? 0 : 1); i++) {
+    const p0 = points[i], p3 = points[(i + 1) % points.length], [p1, p2] = controls(points, i, tension, closed);
     const roots = (v0: number, v1: number, v2: number, v3: number): number[] => {
       const a = -v0 + 3 * v1 - 3 * v2 + v3, b = 2 * (v0 - 2 * v1 + v2), c = v1 - v0;
       if (Math.abs(a) < 1e-12) return Math.abs(b) < 1e-12 ? [] : [-c / b];
@@ -125,18 +156,18 @@ export function curveExtrema(points: Point[], tension: number): Point[] {
   return extrema;
 }
 
-export function pathData(rings: Point[][], smooth: boolean, tension: number): string {
+export function pathData(rings: Point[][], smooth: boolean, tension: number, closed = true): string {
   const n = (value: number) => Number(value.toFixed(3)).toString();
   return rings.map(points => {
-    if (points.length < 3) return '';
+    if (points.length < (closed ? 3 : 2)) return '';
     let path = `M${n(points[0].x)} ${n(points[0].y)}`;
-    for (let i = 0; i < points.length; i++) {
+    for (let i = 0; i < points.length - (closed ? 0 : 1); i++) {
       const p2 = points[(i + 1) % points.length];
       if (smooth) {
-        const [a, b] = controls(points, i, tension);
+        const [a, b] = controls(points, i, tension, closed);
         path += ` C${n(a.x)} ${n(a.y)} ${n(b.x)} ${n(b.y)} ${n(p2.x)} ${n(p2.y)}`;
       } else path += ` L${n(p2.x)} ${n(p2.y)}`;
     }
-    return `${path} Z`;
+    return closed ? `${path} Z` : path;
   }).join(' ');
 }

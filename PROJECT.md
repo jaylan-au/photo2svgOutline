@@ -87,6 +87,20 @@ not publish sensitive output on a shared machine.
   removes small foreground components; edge cleanup performs a morphological
   opening that can remove fine details. Simplification and optional Catmull-Rom
   curves trade precision for fewer points and can change the shape.
+- The optional **Silhouette and visible edges** mode keeps those boundaries and
+  also finds internal luminance transitions using Gaussian blur, Sobel
+  gradients, non-maximum suppression and hysteresis (a Canny-style detector).
+  Internal lines are exported as unfilled paths, including open lines. They
+  are restricted to the segmented foreground, so they cannot recover an
+  object that silhouette detection missed. Sensitivity controls both foreground
+  classification and edge thresholds; minimum area also filters edge groups by
+  pixel count. Lassos and color treatments affect foreground segmentation.
+  Texture, lighting, grid remnants and shadows can create unwanted edges;
+  faint or equal-brightness color transitions may be missed.
+- Edge smoothing averages neighboring path points before simplification and
+  scaling; zero leaves paths unchanged. It affects the entire outline and
+  internal edges, may round corners or shift dimensions, and is not a
+  substitute for calibrated measurements. Open path endpoints stay fixed.
 - Detection runs in a background worker. When the last run for an image took
   at least 0.5 seconds, object-detection setting changes wait for Apply; faster
   runs update automatically. Export is disabled while changes are pending.
@@ -112,6 +126,9 @@ not publish sensitive output on a shared machine.
   counts and spacing, then confirm. On the supplied samples, annotated grid
   lines had mean fitting errors below 0.13 grid squares and maximum errors below
   0.25 squares; this is not a guarantee of physical accuracy.
+  It uses a dedicated repeated-line fitting method rather than Canny: a single
+  edge map alone cannot establish square spacing or distinguish grid lines
+  reliably from object edges.
 - An optional grid-line color can be sampled from the photo. It weights local
   line candidates in automatic grid detection and removal; geometry, contrast
   and repeated evidence are still required. Redetect and verify the calibration
@@ -145,9 +162,8 @@ with synthetic raster fixtures via Vitest.
 
 - Improve automatic grid detection for severe perspective, partial occlusion
   and uneven illumination, and add stronger confidence verification.
-- Continue grid-removal work for fine-detail preservation, segmentation of busy
-  backgrounds and objects that match the background, and support edge tracing
-  beyond filled silhouettes.
+- Continue grid-removal work for fine-detail preservation and segmentation of
+  busy backgrounds and objects that match the background.
 - Flexible-edge/mesh calibration for warped grids and lens correction; the
   current four-corner net models perspective only.
 - Physical minimum feature size and better fuzzy-edge regularization.

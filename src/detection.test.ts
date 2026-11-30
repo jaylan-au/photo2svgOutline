@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { isSlowDetection, sampleImageColor, updateDetection, type DetectionSettings } from './detection';
 
 describe('adaptive detection settings', () => {
-  const settings: DetectionSettings = { sensitivity: 55, minArea: 25, cleanup: 0, ignoredColors: [], colorTolerance: 30, fillHoleArea: 0 };
+  const settings: DetectionSettings = { mode: 'silhouette', sensitivity: 55, minArea: 25, cleanup: 0, ignoredColors: [], colorTolerance: 30, fillHoleArea: 0 };
 
   it('switches to manual mode at 500 milliseconds', () => {
     expect(isSlowDetection(499.99)).toBe(false);
